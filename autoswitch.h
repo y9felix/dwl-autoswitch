@@ -13,7 +13,6 @@ struct as_key {
 struct autoswitch_revert {
 	int valid;
 	uint32_t orig_layout;
-	size_t replayed_count;
 	struct as_key keys[AS_MAX_KEYS];
 	size_t len;
 };
@@ -31,43 +30,42 @@ struct as_keymap_entry {
 	uint16_t keycode;
 	int8_t en;
 	int8_t ru;
-	char us_char;
 };
 
 static const struct as_keymap_entry as_keymap[] = {
-	{ KEY_Q, 16, 9, 'q' },
-	{ KEY_W, 22, 22, 'w' },
-	{ KEY_E, 4, 19, 'e' },
-	{ KEY_R, 17, 10, 'r' },
-	{ KEY_T, 19, 5, 't' },
-	{ KEY_Y, 24, 13, 'y' },
-	{ KEY_U, 20, 3, 'u' },
-	{ KEY_I, 8, 24, 'i' },
-	{ KEY_O, 14, 25, 'o' },
-	{ KEY_P, 15, 7, 'p' },
-	{ KEY_LEFTBRACE, -1, 21, '[' },
-	{ KEY_RIGHTBRACE, -1, 26, ']' },
-	{ KEY_A, 0, 20, 'a' },
-	{ KEY_S, 18, 27, 's' },
-	{ KEY_D, 3, 2, 'd' },
-	{ KEY_F, 5, 0, 'f' },
-	{ KEY_G, 6, 15, 'g' },
-	{ KEY_H, 7, 16, 'h' },
-	{ KEY_J, 9, 14, 'j' },
-	{ KEY_K, 10, 11, 'k' },
-	{ KEY_L, 11, 4, 'l' },
-	{ KEY_SEMICOLON, -1, 6, ';' },
-	{ KEY_APOSTROPHE, -1, 29, '\'' },
-	{ KEY_GRAVE, -1, 32, '`' },
-	{ KEY_Z, 25, 31, 'z' },
-	{ KEY_X, 23, 23, 'x' },
-	{ KEY_C, 2, 17, 'c' },
-	{ KEY_V, 21, 12, 'v' },
-	{ KEY_B, 1, 8, 'b' },
-	{ KEY_N, 13, 18, 'n' },
-	{ KEY_M, 12, 28, 'm' },
-	{ KEY_COMMA, -1, 1, ',' },
-	{ KEY_DOT, -1, 30, '.' },
+	{ KEY_Q, 16, 9 },
+	{ KEY_W, 22, 22 },
+	{ KEY_E, 4, 19 },
+	{ KEY_R, 17, 10 },
+	{ KEY_T, 19, 5 },
+	{ KEY_Y, 24, 13 },
+	{ KEY_U, 20, 3 },
+	{ KEY_I, 8, 24 },
+	{ KEY_O, 14, 25 },
+	{ KEY_P, 15, 7 },
+	{ KEY_LEFTBRACE, -1, 21 },
+	{ KEY_RIGHTBRACE, -1, 26 },
+	{ KEY_A, 0, 20 },
+	{ KEY_S, 18, 27 },
+	{ KEY_D, 3, 2 },
+	{ KEY_F, 5, 0 },
+	{ KEY_G, 6, 15 },
+	{ KEY_H, 7, 16 },
+	{ KEY_J, 9, 14 },
+	{ KEY_K, 10, 11 },
+	{ KEY_L, 11, 4 },
+	{ KEY_SEMICOLON, -1, 6 },
+	{ KEY_APOSTROPHE, -1, 29 },
+	{ KEY_GRAVE, -1, 32 },
+	{ KEY_Z, 25, 31 },
+	{ KEY_X, 23, 23 },
+	{ KEY_C, 2, 17 },
+	{ KEY_V, 21, 12 },
+	{ KEY_B, 1, 8 },
+	{ KEY_N, 13, 18 },
+	{ KEY_M, 12, 28 },
+	{ KEY_COMMA, -1, 1 },
+	{ KEY_DOT, -1, 30 },
 };
 
 static const int8_t as_en_bigram[26][26] = {
@@ -167,19 +165,10 @@ as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout)
 }
 
 static int
-as_is_us_punct_only(uint32_t keycode)
-{
-	return keycode == KEY_COMMA || keycode == KEY_DOT ||
-	    keycode == KEY_APOSTROPHE || keycode == KEY_SEMICOLON ||
-	    keycode == KEY_LEFTBRACE || keycode == KEY_RIGHTBRACE ||
-	    keycode == KEY_GRAVE;
-}
-
-static int
 as_ru_impossible_pair(int prev_ru, int cur_ru)
 {
 	if (cur_ru == 26 || cur_ru == 27 || cur_ru == 28) {
-		if (prev_ru == 0 || prev_ru == 5 || prev_ru == 8 ||
+		if (!prev_ru || prev_ru == 5 || prev_ru == 8 ||
 		    prev_ru == 14 || prev_ru == 19 || prev_ru == 27 ||
 		    prev_ru == 29 || prev_ru == 30 || prev_ru == 31 ||
 		    prev_ru == 32)
@@ -204,10 +193,19 @@ as_is_ru_vowel(int ru)
 	    ru == 27 || ru == 29 || ru == 30 || ru == 31 || ru == 32;
 }
 
+struct as_slice_score {
+	size_t words;
+	size_t letters;
+	int en;
+	int ru;
+	int hard_en;
+	int hard_ru;
+	int has_vowel;
+};
+
 static int
 as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
-    size_t *out_words, size_t *out_letters, int *out_en, int *out_ru,
-    int *out_hard_en, int *out_hard_ru, int *out_has_vowel)
+    struct as_slice_score *out)
 {
 	size_t i;
 	size_t word_count = 1;
@@ -275,7 +273,7 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 
 		if (prev_en >= 0 && ent->en >= 0)
 			en_score += as_en_bigram[prev_en][ent->en];
-		else if (prev_en >= 0 && as_is_us_punct_only(buf[i].keycode))
+		else if (prev_en >= 0)
 			en_score -= 3;
 
 		if (prev_ru >= 0 && ent->ru >= 0)
@@ -285,73 +283,57 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 		prev_ru = ent->ru;
 	}
 
-	*out_words = word_count;
-	*out_letters = letter_count;
-	*out_en = en_score;
-	*out_ru = ru_score;
-	*out_hard_en = hard_en;
-	*out_hard_ru = hard_ru;
-	*out_has_vowel = has_vowel;
+	out->words = word_count;
+	out->letters = letter_count;
+	out->en = en_score;
+	out->ru = ru_score;
+	out->hard_en = hard_en;
+	out->hard_ru = hard_ru;
+	out->has_vowel = has_vowel;
 	return letter_count > 0;
 }
 
 static int
 autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
-	size_t word_count;
-	size_t letter_count;
-	int en_score;
-	int ru_score;
-	int hard_en;
-	int hard_ru;
-	int has_vowel;
+	struct as_slice_score s;
 
-	if (len == 0)
+	if (!len)
 		return 0;
 
-	if (!as_score_slice(buf, len, active_layout, &word_count,
-	    &letter_count, &en_score, &ru_score, &hard_en, &hard_ru,
-	    &has_vowel))
+	if (!as_score_slice(buf, len, active_layout, &s))
 		return 0;
 
 	if (active_layout == AS_LAYOUT_US) {
-		if (hard_ru && letter_count >= 2)
+		if (s.hard_ru && s.letters >= 2)
 			return 1;
-		if (word_count == 1 && letter_count <= 2)
+		if (s.words == 1 && s.letters <= 2)
 			return 0;
-		if (word_count == 1 && letter_count <= 5 && !has_vowel &&
-		    (letter_count <= 4 || ru_score < 6))
+		if (s.words == 1 && s.letters <= 5 && !s.has_vowel &&
+		    (s.letters <= 4 || s.ru < 6))
 			return 0;
-		return (ru_score - en_score) >= (word_count >= 2 ? 4 : 5);
+		return (s.ru - s.en) >= (s.words >= 2 ? 4 : 5);
 	}
 
-	if (hard_en && letter_count >= 2)
+	if (s.hard_en && s.letters >= 2)
 		return 1;
-	if (word_count == 1 && letter_count <= 2)
+	if (s.words == 1 && s.letters <= 2)
 		return 0;
-	return (en_score - ru_score) >= (word_count >= 2 ? 4 : 5);
+	return (s.en - s.ru) >= (s.words >= 2 ? 4 : 5);
 }
 
 static int
 as_word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
-	size_t word_count;
-	size_t letter_count;
-	int en_score;
-	int ru_score;
-	int hard_en;
-	int hard_ru;
-	int has_vowel;
+	struct as_slice_score s;
 
-	if (!as_score_slice(buf, len, active_layout, &word_count,
-	    &letter_count, &en_score, &ru_score, &hard_en, &hard_ru,
-	    &has_vowel))
+	if (!as_score_slice(buf, len, active_layout, &s))
 		return 1;
-	if (letter_count < 3)
+	if (s.letters < 3)
 		return 0;
 	if (active_layout == AS_LAYOUT_US)
-		return !hard_ru && (en_score - ru_score) >= 2;
-	return !hard_en && (ru_score - en_score) >= 2;
+		return !s.hard_ru && (s.en - s.ru) >= 2;
+	return !s.hard_en && (s.ru - s.en) >= 2;
 }
 
 static void
@@ -366,14 +348,13 @@ autoswitch_clear_revert(struct autoswitch_state *as)
 {
 	as->last_switch.valid = 0;
 	as->last_switch.len = 0;
-	as->last_switch.replayed_count = 0;
 }
 
 static void
 autoswitch_pop_backspace(struct autoswitch_state *as)
 {
 	autoswitch_clear_revert(as);
-	if (as->len == 0 || as->keys[as->len - 1].is_space) {
+	if (!as->len || as->keys[as->len - 1].is_space) {
 		autoswitch_reset(as);
 		return;
 	}
@@ -412,7 +393,7 @@ autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode, uint8_t shif
 		else
 			autoswitch_reset(as);
 	}
-	if (as->len == 0) {
+	if (!as->len) {
 		as->layout = layout;
 		as->word_count = 1;
 	}
@@ -427,7 +408,7 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 {
 	size_t i;
 
-	if (as->len == 0 || as->layout != layout) {
+	if (!as->len || as->layout != layout) {
 		autoswitch_reset(as);
 		return 0;
 	}
@@ -435,7 +416,6 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 	if (autoswitch_should_flip(as->keys, as->len, layout)) {
 		as->last_switch.valid = 1;
 		as->last_switch.orig_layout = layout;
-		as->last_switch.replayed_count = as->len + 1;
 		as->last_switch.len = as->len + 1;
 		for (i = 0; i < as->len; i++)
 			as->last_switch.keys[i] = as->keys[i];

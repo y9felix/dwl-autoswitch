@@ -10,5 +10,12 @@ test: tests/test_autoswitch.c autoswitch.h
 	./test_autoswitch
 	rm -f test_autoswitch
 
+bench: tests/test_words.c tests/test_sentences.c tests/words_common.h autoswitch.h
+	$(CC) $(CFLAGS) tests/test_words.c -o test_words
+	$(CC) $(CFLAGS) tests/test_sentences.c -o test_sentences
+	./test_words
+	./test_sentences
+	rm -f test_words test_sentences
+
 clean:
-	rm -f test_autoswitch
+	rm -f test_autoswitch test_words test_sentences

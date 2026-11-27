@@ -47,6 +47,7 @@ autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
 	uint32_t shift_mask = 0;
 	uint32_t base_depressed;
 	uint32_t cur_depressed;
+	uint32_t want;
 	size_t i;
 
 	autoswitch.replaying = 1;
@@ -70,7 +71,7 @@ autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
 				WL_KEYBOARD_KEY_STATE_RELEASED);
 	}
 	for (i = 0; i < len; i++) {
-		uint32_t want = base_depressed | (buf[i].shifted ? shift_mask : 0);
+		want = base_depressed | (buf[i].shifted ? shift_mask : 0);
 		if (want != cur_depressed) {
 			mods.depressed = want;
 			cur_depressed = want;
@@ -126,7 +127,7 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 				eff_layout)) {
 			autoswitch_set_layout(kb, eff_layout ^ 1);
 			autoswitch_replay(kb, event->time_msec,
-					autoswitch.last_switch.replayed_count - 1,
+					autoswitch.last_switch.len - 1,
 					autoswitch.last_switch.keys,
 					autoswitch.last_switch.len);
 			return 1;
@@ -168,7 +169,7 @@ revertautoswitch(const Arg *arg)
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	now_msec = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 	autoswitch_set_layout(kb, autoswitch.last_switch.orig_layout);
-	autoswitch_replay(kb, now_msec, autoswitch.last_switch.replayed_count,
+	autoswitch_replay(kb, now_msec, autoswitch.last_switch.len,
 			autoswitch.last_switch.keys, autoswitch.last_switch.len);
 	autoswitch_clear_revert(&autoswitch);
 }

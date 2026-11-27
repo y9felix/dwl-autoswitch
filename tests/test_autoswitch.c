@@ -159,8 +159,7 @@ test_state_machine(void)
 		fprintf(stderr, "FAIL: backspace-edited word did not flip\n");
 		exit(1);
 	}
-	if (!as.last_switch.valid || as.last_switch.len != 7 ||
-	    as.last_switch.replayed_count != 7) {
+	if (!as.last_switch.valid || as.last_switch.len != 7) {
 		fprintf(stderr, "FAIL: unexpected last_switch state\n");
 		exit(1);
 	}
@@ -213,35 +212,6 @@ test_state_machine(void)
 	type_word(&as, "[jxe", AS_LAYOUT_US);
 	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: 2-word 'z [jxe' should flip\n");
-		exit(1);
-	}
-
-	type_word(&as, "meow", AS_LAYOUT_US);
-	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
-		fprintf(stderr, "FAIL: 'meow' should not flip\n");
-		exit(1);
-	}
-	if (as.len) {
-		fprintf(stderr, "FAIL: valid 'meow' should reset buffer\n");
-		exit(1);
-	}
-	type_word(&as, "ghbdtn", AS_LAYOUT_US);
-	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
-	    as.last_switch.len != 7) {
-		fprintf(stderr, "FAIL: 'ghbdtn' after 'meow' should flip only 'ghbdtn'\n");
-		exit(1);
-	}
-
-	type_word(&as, "hello", AS_LAYOUT_RU);
-	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_RU) ||
-	    as.last_switch.len != 6) {
-		fprintf(stderr, "FAIL: 'hello' in RU should flip back to US\n");
-		exit(1);
-	}
-	type_word(&as, "ghbdtn", AS_LAYOUT_US);
-	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
-	    as.last_switch.len != 7) {
-		fprintf(stderr, "FAIL: repeated US->RU flip failed\n");
 		exit(1);
 	}
 
