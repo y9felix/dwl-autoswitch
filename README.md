@@ -14,16 +14,18 @@ Detects mistyped layout within 1–2 words on word boundaries (`Space` or `Enter
 
 ## Files
 
-- `autoswitch.h`: Keycode mapping, EN/RU detector, 2-word buffer, and revert state machine.
-- `dwl-autoswitch.patch`: Patch integrating `autoswitch.h` into `dwl.c` and `Makefile`.
+- `autoswitch.h`: Pure C99 keycode mapping, EN/RU detector, 2-word buffer, and revert state machine.
+- `dwl_autoswitch.h`: `wlroots`/XKB keyboard group and keycode replay integration for `dwl`.
+- `dwl-autoswitch.patch`: Minimal patch wiring `dwl_autoswitch.h` into `dwl.c` and `Makefile`.
 - `tests/test_autoswitch.c`: Standalone unit tests for the detector and state machine.
+- `tests/test_words.c`, `tests/test_sentences.c`: 1,000-word and scrambled EN/RU sentence benchmarks.
 
 ## Installation
 
-Copy `autoswitch.h` into your `dwl` source directory and apply the patch:
+Copy `autoswitch.h` and `dwl_autoswitch.h` into your `dwl` source directory and apply the patch:
 
 ```sh
-cp autoswitch.h /path/to/dwl/
+cp autoswitch.h dwl_autoswitch.h /path/to/dwl/
 patch -d /path/to/dwl -p1 < dwl-autoswitch.patch
 ```
 
