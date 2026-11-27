@@ -52,11 +52,11 @@
  
  	/* Raise client in stacking order if requested */
  	if (c && lift)
-@@ -1813,6 +1819,7 @@
+@@ -1813,6 +1819,8 @@
  		return; /* Don't pass to the client the release event of a handled key-press */
  	}
  	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
 +	if (autoswitch_handle_key(group, event))
- 		return;
++		return;
  	/* Pass unhandled keycodes along to the client. */
  	wlr_seat_keyboard_notify_key(seat, event->time_msec,
