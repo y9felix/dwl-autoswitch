@@ -12,7 +12,7 @@ index 8304245..e2fec17 100644
  	pointer-constraints-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h \
  	wlr-output-power-management-unstable-v1-protocol.h xdg-shell-protocol.h
 diff --git a/dwl.c b/dwl.c
-index acb1b05..1b7de45 100644
+index acb1b05..db56510 100644
 --- a/dwl.c
 +++ b/dwl.c
 @@ -58,6 +58,7 @@
@@ -129,17 +129,30 @@ index acb1b05..1b7de45 100644
  static struct wl_listener new_session_lock = {.notify = locksession};
  static struct wl_listener new_foreign_toplevel_capture_request = {.notify = capturerequest};
  
-@@ -508,6 +514,87 @@ static struct wlr_xwayland *xwayland;
+@@ -508,6 +514,100 @@ static struct wlr_xwayland *xwayland;
  #include "client.h"
  
  #include "ime.h"
 +#include "autoswitch.h"
 +
 +static struct autoswitch_state autoswitch;
++static uint32_t autoswitch_bs_msec;
++static struct wlr_keyboard *autoswitch_kbs[8];
++static size_t autoswitch_nkbs;
 +
 +static void
 +autoswitch_set_layout(struct wlr_keyboard *kb, uint32_t target_layout)
 +{
++	size_t i;
++
++	for (i = 0; i < autoswitch_nkbs; i++) {
++		autoswitch_kbs[i]->modifiers.group = target_layout;
++		xkb_state_update_mask(autoswitch_kbs[i]->xkb_state,
++				autoswitch_kbs[i]->modifiers.depressed,
++				autoswitch_kbs[i]->modifiers.latched,
++				autoswitch_kbs[i]->modifiers.locked,
++				0, 0, target_layout);
++	}
 +	kb->modifiers.group = target_layout;
 +	xkb_state_update_mask(kb->xkb_state, kb->modifiers.depressed,
 +			kb->modifiers.latched, kb->modifiers.locked,
@@ -217,7 +230,7 @@ index acb1b05..1b7de45 100644
  
  /* function implementations */
  void
-@@ -737,6 +824,8 @@ buttonpress(struct wl_listener *listener, void *data)
+@@ -737,6 +837,8 @@ buttonpress(struct wl_listener *listener, void *data)
  	switch (event->state) {
  	case WL_POINTER_BUTTON_STATE_PRESSED:
  		cursor_mode = CurPressed;
@@ -226,7 +239,7 @@ index acb1b05..1b7de45 100644
  		selmon = xytomon(cursor->x, cursor->y);
  		if (locked)
  			break;
-@@ -801,12 +890,6 @@ capturerequest(struct wl_listener *listener, void *data)
+@@ -801,12 +903,6 @@ capturerequest(struct wl_listener *listener, void *data)
  	client_set_suspended(view, 0);
  }
  
@@ -239,7 +252,7 @@ index acb1b05..1b7de45 100644
  void
  checkidleinhibitor(struct wlr_surface *exclude)
  {
-@@ -923,6 +1006,10 @@ cleanuplisteners(void)
+@@ -923,6 +1019,10 @@ cleanuplisteners(void)
  	wl_list_remove(&request_set_cursor_shape.link);
  	wl_list_remove(&request_start_drag.link);
  	wl_list_remove(&start_drag.link);
@@ -250,7 +263,16 @@ index acb1b05..1b7de45 100644
  	wl_list_remove(&new_session_lock.link);
  	wl_list_remove(&new_foreign_toplevel_capture_request.link);
  #ifdef XWAYLAND
-@@ -1369,6 +1456,16 @@ createpopup(struct wl_listener *listener, void *data)
+@@ -1105,6 +1205,8 @@ createkeyboard(struct wlr_keyboard *keyboard)
+ 
+ 	/* Add the new keyboard to the group */
+ 	wlr_keyboard_group_add_keyboard(kb_group->wlr_group, keyboard);
++	if (autoswitch_nkbs < sizeof(autoswitch_kbs) / sizeof(autoswitch_kbs[0]))
++		autoswitch_kbs[autoswitch_nkbs++] = keyboard;
+ }
+ 
+ KeyboardGroup *
+@@ -1369,6 +1471,16 @@ createpopup(struct wl_listener *listener, void *data)
  	LISTEN_STATIC(&popup->base->surface->events.commit, commitpopup);
  }
  
@@ -267,7 +289,7 @@ index acb1b05..1b7de45 100644
  void
  cursorconstrain(struct wlr_pointer_constraint_v1 *constraint)
  {
-@@ -1559,23 +1656,6 @@ destroykeyboardgroup(struct wl_listener *listener, void *data)
+@@ -1559,23 +1671,6 @@ destroykeyboardgroup(struct wl_listener *listener, void *data)
  	free(group);
  }
  
@@ -291,7 +313,7 @@ index acb1b05..1b7de45 100644
  void
  focusclient(Client *c, LayerSurface *l, int lift)
  {
-@@ -1587,6 +1667,9 @@ focusclient(Client *c, LayerSurface *l, int lift)
+@@ -1587,6 +1682,9 @@ focusclient(Client *c, LayerSurface *l, int lift)
  	if (locked)
  		return;
  
@@ -301,7 +323,7 @@ index acb1b05..1b7de45 100644
  	/* Raise client in stacking order if requested */
  	if (c && lift)
  		wlr_scene_node_raise_to_top(&c->scene->node);
-@@ -1655,44 +1738,6 @@ focusclient(Client *c, LayerSurface *l, int lift)
+@@ -1655,44 +1753,6 @@ focusclient(Client *c, LayerSurface *l, int lift)
  		focused_client = c;
  }
  
@@ -346,7 +368,7 @@ index acb1b05..1b7de45 100644
  /* We probably should change the name of this: it sounds like it
   * will focus the topmost client of this mon, when actually will
   * only return that client */
-@@ -1752,15 +1797,6 @@ handlesig(int signo)
+@@ -1752,15 +1812,6 @@ handlesig(int signo)
  		quit(NULL);
  }
  
@@ -362,7 +384,7 @@ index acb1b05..1b7de45 100644
  void
  inputdevice(struct wl_listener *listener, void *data)
  {
-@@ -1776,6 +1812,9 @@ inputdevice(struct wl_listener *listener, void *data)
+@@ -1776,6 +1827,9 @@ inputdevice(struct wl_listener *listener, void *data)
  	case WLR_INPUT_DEVICE_POINTER:
  		createpointer(wlr_pointer_from_input_device(device));
  		break;
@@ -372,7 +394,7 @@ index acb1b05..1b7de45 100644
  	default:
  		/* TODO handle other input device types */
  		break;
-@@ -1788,6 +1827,8 @@ inputdevice(struct wl_listener *listener, void *data)
+@@ -1788,6 +1842,8 @@ inputdevice(struct wl_listener *listener, void *data)
  	caps = WL_SEAT_CAPABILITY_POINTER;
  	if (!wl_list_empty(&kb_group->wlr_group->devices))
  		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
@@ -381,10 +403,21 @@ index acb1b05..1b7de45 100644
  	wlr_seat_set_capabilities(seat, caps);
  }
  
-@@ -1858,6 +1899,42 @@ keypress(struct wl_listener *listener, void *data)
+@@ -1858,6 +1914,54 @@ keypress(struct wl_listener *listener, void *data)
  		return; /* Don't pass to the client the release event of a handled key-press */
  	}
  	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
++	if (!locked && !autoswitch.replaying &&
++			event->keycode == KEY_BACKSPACE &&
++			event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
++		if (autoswitch_bs_msec && kb->repeat_info.delay > 0 &&
++				(event->time_msec - autoswitch_bs_msec) >=
++				(uint32_t)kb->repeat_info.delay) {
++			autoswitch_reset(&autoswitch);
++			autoswitch_clear_revert(&autoswitch);
++		}
++		autoswitch_bs_msec = 0;
++	}
 +	if (!locked && !autoswitch.replaying &&
 +			event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 +		if (group->mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT |
@@ -392,6 +425,7 @@ index acb1b05..1b7de45 100644
 +			autoswitch_reset(&autoswitch);
 +			autoswitch_clear_revert(&autoswitch);
 +		} else if (event->keycode == KEY_BACKSPACE) {
++			autoswitch_bs_msec = event->time_msec;
 +			autoswitch_pop_backspace(&autoswitch);
 +		} else if (event->keycode == KEY_SPACE ||
 +				event->keycode == KEY_ENTER) {
@@ -424,7 +458,7 @@ index acb1b05..1b7de45 100644
  	/* Pass unhandled keycodes along to the client. */
  	wlr_seat_keyboard_notify_key(seat, event->time_msec,
  			event->keycode, event->state);
-@@ -2045,24 +2122,6 @@ maximizenotify(struct wl_listener *listener, void *data)
+@@ -2045,24 +2149,6 @@ maximizenotify(struct wl_listener *listener, void *data)
  		wlr_xdg_surface_schedule_configure(c->surface.xdg);
  }
  
@@ -449,7 +483,7 @@ index acb1b05..1b7de45 100644
  void
  motionabsolute(struct wl_listener *listener, void *data)
  {
-@@ -2626,20 +2685,6 @@ setfullscreen(Client *c, int fullscreen)
+@@ -2626,20 +2712,6 @@ setfullscreen(Client *c, int fullscreen)
  	printstatus();
  }
  
@@ -470,7 +504,7 @@ index acb1b05..1b7de45 100644
  /* arg > 1.0 will set mfact absolutely */
  void
  setmfact(const Arg *arg)
-@@ -2902,6 +2947,13 @@ setup(void)
+@@ -2902,6 +2974,13 @@ setup(void)
  	wl_signal_add(&cursor->events.axis, &cursor_axis);
  	wl_signal_add(&cursor->events.frame, &cursor_frame);
  
@@ -484,7 +518,7 @@ index acb1b05..1b7de45 100644
  	cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(dpy, 1);
  	wl_signal_add(&cursor_shape_mgr->events.request_set_shape, &request_set_cursor_shape);
  
-@@ -3030,27 +3082,6 @@ startdrag(struct wl_listener *listener, void *data)
+@@ -3030,27 +3109,6 @@ startdrag(struct wl_listener *listener, void *data)
  	wl_signal_add(&drag->icon->events.destroy, &drag_icon_destroy);
  }
  
@@ -512,7 +546,7 @@ index acb1b05..1b7de45 100644
  void
  tile(Monitor *m)
  {
-@@ -3093,41 +3124,6 @@ togglefloating(const Arg *arg)
+@@ -3093,41 +3151,6 @@ togglefloating(const Arg *arg)
  		setfloating(sel, !sel->isfloating);
  }
  
@@ -554,7 +588,7 @@ index acb1b05..1b7de45 100644
  void
  transactionapply(void)
  {
-@@ -3210,6 +3206,120 @@ transactiontimeout(void *data)
+@@ -3210,6 +3233,120 @@ transactiontimeout(void *data)
  	return 0;
  }
  

@@ -133,6 +133,11 @@ test_detector(void)
 	check_flip("rg", AS_LAYOUT_US, 0);
 	check_flip("git status", AS_LAYOUT_US, 0);
 	check_flip("gcc -O2", AS_LAYOUT_US, 0);
+	check_flip("lcd", AS_LAYOUT_US, 0);
+	check_flip("jpg", AS_LAYOUT_US, 0);
+	check_flip("hdtv", AS_LAYOUT_US, 0);
+	check_flip("gmbh", AS_LAYOUT_US, 0);
+	check_flip("phpbb", AS_LAYOUT_US, 0);
 	check_flip("foo_bar", AS_LAYOUT_US, 0);
 	check_flip("a=1", AS_LAYOUT_US, 0);
 	check_flip("../src", AS_LAYOUT_US, 0);
@@ -165,6 +170,35 @@ test_state_machine(void)
 		fprintf(stderr, "FAIL: last_switch should clear on next key\n");
 		exit(1);
 	}
+	type_word(&as, "meow", AS_LAYOUT_US);
+	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: 'meow' should not flip\n");
+		exit(1);
+	}
+	if (as.len) {
+		fprintf(stderr, "FAIL: valid 'meow' should reset buffer\n");
+		exit(1);
+	}
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != 7) {
+		fprintf(stderr, "FAIL: 'ghbdtn' after 'meow' should flip only 'ghbdtn'\n");
+		exit(1);
+	}
+
+	type_word(&as, "hello", AS_LAYOUT_RU);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_RU) ||
+	    as.last_switch.len != 6) {
+		fprintf(stderr, "FAIL: 'hello' in RU should flip back to US\n");
+		exit(1);
+	}
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != 7) {
+		fprintf(stderr, "FAIL: repeated US->RU flip failed\n");
+		exit(1);
+	}
+
 	autoswitch_reset(&as);
 
 	type_word(&as, "z", AS_LAYOUT_US);
@@ -179,6 +213,35 @@ test_state_machine(void)
 	type_word(&as, "[jxe", AS_LAYOUT_US);
 	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: 2-word 'z [jxe' should flip\n");
+		exit(1);
+	}
+
+	type_word(&as, "meow", AS_LAYOUT_US);
+	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: 'meow' should not flip\n");
+		exit(1);
+	}
+	if (as.len) {
+		fprintf(stderr, "FAIL: valid 'meow' should reset buffer\n");
+		exit(1);
+	}
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != 7) {
+		fprintf(stderr, "FAIL: 'ghbdtn' after 'meow' should flip only 'ghbdtn'\n");
+		exit(1);
+	}
+
+	type_word(&as, "hello", AS_LAYOUT_RU);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_RU) ||
+	    as.last_switch.len != 6) {
+		fprintf(stderr, "FAIL: 'hello' in RU should flip back to US\n");
+		exit(1);
+	}
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != 7) {
+		fprintf(stderr, "FAIL: repeated US->RU flip failed\n");
 		exit(1);
 	}
 
