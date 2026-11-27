@@ -319,7 +319,8 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 			return 1;
 		if (word_count == 1 && letter_count <= 2)
 			return 0;
-		if (word_count == 1 && letter_count <= 5 && !has_vowel)
+		if (word_count == 1 && letter_count <= 5 && !has_vowel &&
+		    (letter_count <= 4 || ru_score < 6))
 			return 0;
 		return (ru_score - en_score) >= (word_count >= 2 ? 4 : 5);
 	}
