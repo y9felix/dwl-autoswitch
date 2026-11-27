@@ -12,7 +12,7 @@ index 8304245..e2fec17 100644
  	pointer-constraints-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h \
  	wlr-output-power-management-unstable-v1-protocol.h xdg-shell-protocol.h
 diff --git a/dwl.c b/dwl.c
-index acb1b05..db56510 100644
+index acb1b05..4bda46d 100644
 --- a/dwl.c
 +++ b/dwl.c
 @@ -58,6 +58,7 @@
@@ -403,7 +403,7 @@ index acb1b05..db56510 100644
  	wlr_seat_set_capabilities(seat, caps);
  }
  
-@@ -1858,6 +1914,54 @@ keypress(struct wl_listener *listener, void *data)
+@@ -1858,6 +1914,59 @@ keypress(struct wl_listener *listener, void *data)
  		return; /* Don't pass to the client the release event of a handled key-press */
  	}
  	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
@@ -429,9 +429,12 @@ index acb1b05..db56510 100644
 +			autoswitch_pop_backspace(&autoswitch);
 +		} else if (event->keycode == KEY_SPACE ||
 +				event->keycode == KEY_ENTER) {
++			uint32_t eff_layout = xkb_state_serialize_layout(kb->xkb_state,
++					XKB_STATE_LAYOUT_EFFECTIVE);
 +			if (autoswitch_on_boundary(&autoswitch, event->keycode,
-+					(group->mods & WLR_MODIFIER_SHIFT) != 0, layout)) {
-+				autoswitch_set_layout(kb, layout ^ 1);
++					(group->mods & WLR_MODIFIER_SHIFT) != 0,
++					eff_layout)) {
++				autoswitch_set_layout(kb, eff_layout ^ 1);
 +				autoswitch_replay(kb, event->time_msec,
 +						autoswitch.last_switch.replayed_count - 1,
 +						autoswitch.last_switch.keys,
@@ -446,9 +449,11 @@ index acb1b05..db56510 100644
 +					event->keycode <= KEY_EQUAL) ||
 +					event->keycode == KEY_BACKSLASH ||
 +					event->keycode == KEY_SLASH) {
++				uint32_t eff_layout = xkb_state_serialize_layout(kb->xkb_state,
++						XKB_STATE_LAYOUT_EFFECTIVE);
 +				autoswitch_push_char(&autoswitch, event->keycode,
 +						(group->mods & WLR_MODIFIER_SHIFT) != 0,
-+						layout);
++						eff_layout);
 +			} else {
 +				autoswitch_reset(&autoswitch);
 +				autoswitch_clear_revert(&autoswitch);
@@ -458,7 +463,7 @@ index acb1b05..db56510 100644
  	/* Pass unhandled keycodes along to the client. */
  	wlr_seat_keyboard_notify_key(seat, event->time_msec,
  			event->keycode, event->state);
-@@ -2045,24 +2149,6 @@ maximizenotify(struct wl_listener *listener, void *data)
+@@ -2045,24 +2154,6 @@ maximizenotify(struct wl_listener *listener, void *data)
  		wlr_xdg_surface_schedule_configure(c->surface.xdg);
  }
  
@@ -483,7 +488,7 @@ index acb1b05..db56510 100644
  void
  motionabsolute(struct wl_listener *listener, void *data)
  {
-@@ -2626,20 +2712,6 @@ setfullscreen(Client *c, int fullscreen)
+@@ -2626,20 +2717,6 @@ setfullscreen(Client *c, int fullscreen)
  	printstatus();
  }
  
@@ -504,7 +509,7 @@ index acb1b05..db56510 100644
  /* arg > 1.0 will set mfact absolutely */
  void
  setmfact(const Arg *arg)
-@@ -2902,6 +2974,13 @@ setup(void)
+@@ -2902,6 +2979,13 @@ setup(void)
  	wl_signal_add(&cursor->events.axis, &cursor_axis);
  	wl_signal_add(&cursor->events.frame, &cursor_frame);
  
@@ -518,7 +523,7 @@ index acb1b05..db56510 100644
  	cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(dpy, 1);
  	wl_signal_add(&cursor_shape_mgr->events.request_set_shape, &request_set_cursor_shape);
  
-@@ -3030,27 +3109,6 @@ startdrag(struct wl_listener *listener, void *data)
+@@ -3030,27 +3114,6 @@ startdrag(struct wl_listener *listener, void *data)
  	wl_signal_add(&drag->icon->events.destroy, &drag_icon_destroy);
  }
  
@@ -546,7 +551,7 @@ index acb1b05..db56510 100644
  void
  tile(Monitor *m)
  {
-@@ -3093,41 +3151,6 @@ togglefloating(const Arg *arg)
+@@ -3093,41 +3156,6 @@ togglefloating(const Arg *arg)
  		setfloating(sel, !sel->isfloating);
  }
  
@@ -588,7 +593,7 @@ index acb1b05..db56510 100644
  void
  transactionapply(void)
  {
-@@ -3210,6 +3233,120 @@ transactiontimeout(void *data)
+@@ -3210,6 +3238,120 @@ transactiontimeout(void *data)
  	return 0;
  }
  
