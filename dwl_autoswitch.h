@@ -1,7 +1,12 @@
+struct as_kb_entry {
+	struct wl_list link;
+	struct wlr_keyboard *kb;
+	struct wl_listener destroy;
+};
+
 static struct autoswitch_state autoswitch;
 static uint32_t autoswitch_bs_msec;
-static struct wlr_keyboard *autoswitch_kbs[8];
-static size_t autoswitch_nkbs;
+static struct wl_list autoswitch_kbs;
 
 static void
 autoswitch_reset_all(void)
@@ -11,23 +16,52 @@ autoswitch_reset_all(void)
 }
 
 static void
+autoswitch_kb_destroy(struct wl_listener *listener, void *data)
+{
+	struct as_kb_entry *entry;
+
+	(void)data;
+	entry = wl_container_of(listener, entry, destroy);
+	wl_list_remove(&entry->destroy.link);
+	wl_list_remove(&entry->link);
+	free(entry);
+}
+
+static void
 autoswitch_add_kb(struct wlr_keyboard *kb)
 {
-	if (autoswitch_nkbs < sizeof(autoswitch_kbs) / sizeof(autoswitch_kbs[0]))
-		autoswitch_kbs[autoswitch_nkbs++] = kb;
+	struct as_kb_entry *entry;
+
+	if (!autoswitch_kbs.next)
+		wl_list_init(&autoswitch_kbs);
+	if (!kb)
+		return;
+	entry = calloc(1, sizeof(*entry));
+	if (!entry)
+		return;
+	entry->kb = kb;
+	entry->destroy.notify = autoswitch_kb_destroy;
+	wl_signal_add(&kb->base.events.destroy, &entry->destroy);
+	wl_list_insert(&autoswitch_kbs, &entry->link);
 }
 
 static void
 autoswitch_set_layout(struct wlr_keyboard *kb, uint32_t target_layout)
 {
-	size_t i;
+	struct as_kb_entry *entry;
 
-	for (i = 0; i < autoswitch_nkbs; i++) {
-		autoswitch_kbs[i]->modifiers.group = target_layout;
-		xkb_state_update_mask(autoswitch_kbs[i]->xkb_state,
-				autoswitch_kbs[i]->modifiers.depressed,
-				autoswitch_kbs[i]->modifiers.latched,
-				autoswitch_kbs[i]->modifiers.locked,
+	if (!kb || !kb->xkb_state)
+		return;
+	if (!autoswitch_kbs.next)
+		wl_list_init(&autoswitch_kbs);
+	wl_list_for_each(entry, &autoswitch_kbs, link) {
+		if (!entry->kb->xkb_state)
+			continue;
+		entry->kb->modifiers.group = target_layout;
+		xkb_state_update_mask(entry->kb->xkb_state,
+				entry->kb->modifiers.depressed,
+				entry->kb->modifiers.latched,
+				entry->kb->modifiers.locked,
 				0, 0, target_layout);
 	}
 	kb->modifiers.group = target_layout;
