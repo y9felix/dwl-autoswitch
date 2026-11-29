@@ -114,6 +114,13 @@ type_word(struct autoswitch_state *as, const char *s, uint32_t layout)
 static void
 test_detector(void)
 {
+	static const char *const cli[] = {
+		"ls", "cd", "rg", "cp", "mv", "rm", "vi", "ps", "df",
+		"du", "ip", "id", "go", "sh", "su", "dd", "ln", "wc",
+		"tr", "cc", "ld", "ar", "nm", "jq", "fd"
+	};
+	size_t i;
+
 	check_flip("ghbdtn", AS_LAYOUT_US, 1);
 	check_flip("z[jxe", AS_LAYOUT_US, 1);
 	check_flip("cj;fktybt", AS_LAYOUT_US, 1);
@@ -162,17 +169,8 @@ test_detector(void)
 	check_flip("on", AS_LAYOUT_RU, 1);
 	check_flip("in", AS_LAYOUT_RU, 1);
 	check_flip("we", AS_LAYOUT_RU, 1);
-	{
-		static const char *const cli[] = {
-			"ls", "cd", "rg", "cp", "mv", "rm", "vi", "ps", "df",
-			"du", "ip", "id", "go", "sh", "su", "dd", "ln", "wc",
-			"tr", "cc", "ld", "ar", "nm", "jq", "fd"
-		};
-		size_t i;
-
-		for (i = 0; i < sizeof(cli) / sizeof(cli[0]); i++)
-			check_flip(cli[i], AS_LAYOUT_US, 0);
-	}
+	for (i = 0; i < sizeof(cli) / sizeof(cli[0]); i++)
+		check_flip(cli[i], AS_LAYOUT_US, 0);
 }
 
 static void

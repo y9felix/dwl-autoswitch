@@ -621,7 +621,8 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 		if (sp < as->len) {
 			w2 = as->keys + sp + 1;
 			w2_len = as->len - (sp + 1);
-			if (!as_word_favors_active(as->keys, sp, layout) &&
+			if (w2_len > 0 &&
+			    !as_word_favors_active(as->keys, sp, layout) &&
 			    !as_word_favors_active(w2, w2_len, layout) &&
 			    autoswitch_should_flip(as->keys, as->len, layout)) {
 				do_flip = 1;
