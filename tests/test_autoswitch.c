@@ -56,6 +56,27 @@ char_to_keycode(char c, uint8_t *shifted)
 	case '_':
 		*shifted = 1;
 		return KEY_MINUS;
+	case '{':
+		*shifted = 1;
+		return KEY_LEFTBRACE;
+	case '}':
+		*shifted = 1;
+		return KEY_RIGHTBRACE;
+	case ':':
+		*shifted = 1;
+		return KEY_SEMICOLON;
+	case '"':
+		*shifted = 1;
+		return KEY_APOSTROPHE;
+	case '~':
+		*shifted = 1;
+		return KEY_GRAVE;
+	case '<':
+		*shifted = 1;
+		return KEY_COMMA;
+	case '>':
+		*shifted = 1;
+		return KEY_DOT;
 	case '0': return KEY_0;
 	case '1': return KEY_1;
 	case '2': return KEY_2;
@@ -170,6 +191,24 @@ test_detector(void)
 	check_flip("on", AS_LAYOUT_RU, 1);
 	check_flip("in", AS_LAYOUT_RU, 1);
 	check_flip("we", AS_LAYOUT_RU, 1);
+	check_flip("go", AS_LAYOUT_RU, 1);
+	check_flip("by", AS_LAYOUT_RU, 1);
+	check_flip("hi", AS_LAYOUT_RU, 1);
+	check_flip("\"nj", AS_LAYOUT_US, 1);
+	check_flip("{jhjij", AS_LAYOUT_US, 1);
+	check_flip(":bpym", AS_LAYOUT_US, 1);
+	check_flip("<skj", AS_LAYOUT_US, 1);
+	check_flip("\"hello", AS_LAYOUT_US, 0);
+	check_flip("{foo", AS_LAYOUT_US, 0);
+	check_flip("<div", AS_LAYOUT_US, 0);
+	check_flip("~user", AS_LAYOUT_US, 0);
+	check_flip("}foo", AS_LAYOUT_US, 0);
+	check_flip("ghbdtn/", AS_LAYOUT_US, 1);
+	check_flip("hello.", AS_LAYOUT_RU, 1);
+	check_flip("don't", AS_LAYOUT_RU, 1);
+	check_flip("lookup", AS_LAYOUT_RU, 1);
+	check_flip("toolbox", AS_LAYOUT_RU, 1);
+	check_flip("njdfhbz", AS_LAYOUT_US, 1);
 	for (i = 0; i < sizeof(cli) / sizeof(cli[0]); i++)
 		check_flip(cli[i], AS_LAYOUT_US, 0);
 }

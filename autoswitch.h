@@ -162,7 +162,16 @@ as_lookup_key(uint32_t keycode)
 }
 
 static inline int
-as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout)
+as_is_ru_cap_key(uint32_t keycode)
+{
+	return keycode == KEY_LEFTBRACE || keycode == KEY_SEMICOLON ||
+	    keycode == KEY_APOSTROPHE || keycode == KEY_COMMA ||
+	    keycode == KEY_DOT || keycode == KEY_GRAVE;
+}
+
+static inline int
+as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout,
+    int allow_ru_cap)
 {
 	if (keycode >= KEY_1 && keycode <= KEY_EQUAL)
 		return 1;
@@ -171,11 +180,12 @@ as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout)
 	if (layout == AS_LAYOUT_US) {
 		if (keycode == KEY_SLASH)
 			return 1;
-		if (shifted && (keycode == KEY_LEFTBRACE ||
-		    keycode == KEY_RIGHTBRACE || keycode == KEY_SEMICOLON ||
-		    keycode == KEY_APOSTROPHE || keycode == KEY_COMMA ||
-		    keycode == KEY_DOT || keycode == KEY_GRAVE))
-			return 1;
+		if (shifted) {
+			if (keycode == KEY_RIGHTBRACE)
+				return 1;
+			if (as_is_ru_cap_key(keycode))
+				return !allow_ru_cap;
+		}
 	}
 	return 0;
 }
@@ -269,6 +279,10 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	int w_mid_upper = 0;
 	int prev_en = -1;
 	int prev_ru = -1;
+	int en_need_start = 1;
+	int allow_ru_cap;
+	int us_open_punct;
+	int skip_en;
 	const struct as_keymap_entry *ent;
 
 	for (i = 0; i < len; i++) {
@@ -276,25 +290,29 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 			if (cur_word_len > 0) {
 				if (w_has_lower && w_mid_upper)
 					has_camel = 1;
-				en_score += prev_en >= 0 ? as_en_end[prev_en] : -12;
+				if (!en_need_start)
+					en_score += prev_en >= 0 ?
+					    as_en_end[prev_en] : -12;
 				if (prev_ru >= 0)
 					ru_score += as_ru_end[prev_ru];
 			}
 			word_count++;
 			prev_en = -1;
 			prev_ru = -1;
+			en_need_start = 1;
 			cur_word_len = 0;
 			w_has_lower = 0;
 			w_mid_upper = 0;
 			continue;
 		}
-		if (active_layout == AS_LAYOUT_RU &&
-		    buf[i].keycode == KEY_SLASH &&
+		if (cur_word_len > 0 && buf[i].keycode == KEY_SLASH &&
 		    (i + 1 == len || buf[i + 1].is_space)) {
 			continue;
 		}
+		allow_ru_cap = (cur_word_len == 0 && i + 1 < len &&
+		    !buf[i + 1].is_space && !buf[i + 1].shifted);
 		if (as_is_code_or_symbol_key(buf[i].keycode, buf[i].shifted,
-		    active_layout))
+		    active_layout, allow_ru_cap))
 			return 0;
 
 		ent = as_lookup_key(buf[i].keycode);
@@ -317,22 +335,28 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 		if (as_is_ru_vowel(ent->ru))
 			has_ru_vowel = 1;
 
-		if (ent->keycode == KEY_LEFTBRACE ||
-		    ent->keycode == KEY_RIGHTBRACE ||
-		    ent->keycode == KEY_SEMICOLON ||
-		    ent->keycode == KEY_GRAVE) {
-			hard_ru = 1;
+		us_open_punct = (active_layout == AS_LAYOUT_US &&
+		    buf[i].shifted && cur_word_len == 1 &&
+		    as_is_ru_cap_key(ent->keycode));
+
+		if (!us_open_punct) {
+			if (ent->keycode == KEY_LEFTBRACE ||
+			    ent->keycode == KEY_RIGHTBRACE ||
+			    ent->keycode == KEY_SEMICOLON ||
+			    ent->keycode == KEY_GRAVE) {
+				hard_ru = 1;
+			}
+			if ((ent->keycode == KEY_COMMA ||
+			    ent->keycode == KEY_DOT) &&
+			    (cur_word_len == 1 ||
+			    (i + 1 < len && !buf[i + 1].is_space))) {
+				hard_ru = 1;
+			}
+			if (ent->keycode == KEY_APOSTROPHE &&
+			    (cur_word_len == 1 ||
+			    !as_is_en_contraction(buf, len, i)))
+				hard_ru = 1;
 		}
-		if ((ent->keycode == KEY_COMMA ||
-		    ent->keycode == KEY_DOT) &&
-		    (cur_word_len == 1 ||
-		    (i + 1 < len && !buf[i + 1].is_space))) {
-			hard_ru = 1;
-		}
-		if (ent->keycode == KEY_APOSTROPHE &&
-		    (cur_word_len == 1 ||
-		    !as_is_en_contraction(buf, len, i)))
-			hard_ru = 1;
 
 		if (cur_word_len == 1 &&
 		    (ent->ru == 26 || ent->ru == 27 || ent->ru == 28))
@@ -340,28 +364,43 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 		if (prev_ru >= 0 && as_ru_impossible_pair(prev_ru, ent->ru))
 			hard_en = 1;
 
-		if (cur_word_len == 1) {
-			en_score += ent->en >= 0 ? as_en_start[ent->en] : -12;
-			if (ent->ru >= 0)
-				ru_score += as_ru_start[ent->ru];
-		} else {
-			if (prev_en >= 0 && ent->en >= 0)
-				en_score += as_en_bigram[prev_en][ent->en];
-			else
-				en_score -= 12;
+		skip_en = us_open_punct ||
+		    (!buf[i].shifted &&
+		    ((cur_word_len > 3 &&
+		    (ent->keycode == KEY_COMMA ||
+		    ent->keycode == KEY_DOT) &&
+		    (i + 1 == len || buf[i + 1].is_space)) ||
+		    (cur_word_len > 1 && ent->keycode == KEY_APOSTROPHE &&
+		    as_is_en_contraction(buf, len, i))));
 
-			if (prev_ru >= 0 && ent->ru >= 0)
-				ru_score += as_ru_bigram[prev_ru][ent->ru];
+		if (!skip_en) {
+			if (en_need_start) {
+				en_score += ent->en >= 0 ?
+				    as_en_start[ent->en] : -12;
+				en_need_start = 0;
+			} else if (prev_en >= 0 && ent->en >= 0) {
+				en_score += as_en_bigram[prev_en][ent->en];
+			} else {
+				en_score -= 12;
+			}
+			prev_en = ent->en;
 		}
 
-		prev_en = ent->en;
+		if (cur_word_len == 1) {
+			if (ent->ru >= 0)
+				ru_score += as_ru_start[ent->ru];
+		} else if (prev_ru >= 0 && ent->ru >= 0) {
+			ru_score += as_ru_bigram[prev_ru][ent->ru];
+		}
+
 		prev_ru = ent->ru;
 	}
 
 	if (cur_word_len > 0) {
 		if (w_has_lower && w_mid_upper)
 			has_camel = 1;
-		en_score += prev_en >= 0 ? as_en_end[prev_en] : -12;
+		if (!en_need_start)
+			en_score += prev_en >= 0 ? as_en_end[prev_en] : -12;
 		if (prev_ru >= 0)
 			ru_score += as_ru_end[prev_ru];
 	}
@@ -392,12 +431,18 @@ as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
 		(KEY_U << 8) | KEY_P, (KEY_U << 8) | KEY_S,
 		(KEY_M << 8) | KEY_E, (KEY_B << 8) | KEY_E,
 		(KEY_A << 8) | KEY_N, (KEY_O << 8) | KEY_H,
-		(KEY_O << 8) | KEY_K, (KEY_A << 8) | KEY_M
+		(KEY_O << 8) | KEY_K, (KEY_A << 8) | KEY_M,
+		(KEY_G << 8) | KEY_O, (KEY_B << 8) | KEY_Y,
+		(KEY_H << 8) | KEY_I
 	};
 	static const uint16_t ru_pairs[] = {
 		(KEY_Y << 8) | KEY_F, (KEY_Y << 8) | KEY_J,
 		(KEY_J << 8) | KEY_N, (KEY_J << 8) | KEY_Y,
-		(KEY_T << 8) | KEY_Q, (KEY_B << 8) | KEY_V
+		(KEY_T << 8) | KEY_Q, (KEY_B << 8) | KEY_V,
+		(KEY_N << 8) | KEY_F, (KEY_N << 8) | KEY_T,
+		(KEY_Y << 8) | KEY_B, (KEY_N << 8) | KEY_S,
+		(KEY_L << 8) | KEY_J, (KEY_G << 8) | KEY_J,
+		(KEY_C << 8) | KEY_J
 	};
 	uint16_t pair;
 	const uint16_t *tbl;
@@ -445,12 +490,13 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 			return as_allow_two_letter(buf, active_layout);
 		if (s.words == 1 && s.letters <= 2)
 			return 0;
-		if (s.words == 1 && s.letters <= 5 && !s.has_en_vowel) {
+		if (s.words == 1 && s.letters <= 5 && !s.has_en_vowel &&
+		    !(buf[0].shifted && as_is_ru_cap_key(buf[0].keycode))) {
 			if (!s.has_ru_vowel || s.ru < (s.letters <= 4 ? 10 : 0))
 				return 0;
 			return (s.ru - s.en) >= (margin + 8);
 		}
-		if (s.words == 1 && s.ru < 0)
+		if (s.words == 1 && s.ru < 0 && (s.ru - s.en) < 48)
 			return 0;
 		return (s.ru - s.en) >= margin;
 	}
@@ -463,7 +509,7 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 		return as_allow_two_letter(buf, active_layout);
 	if (s.words == 1 && s.letters <= 2)
 		return 0;
-	if (s.words == 1 && s.en < 0)
+	if (s.words == 1 && s.en < 0 && (s.en - s.ru) < 48)
 		return 0;
 	return (s.en - s.ru) >= margin;
 }
