@@ -6,11 +6,13 @@ struct as_kb_entry {
 
 static struct autoswitch_state autoswitch;
 static uint32_t autoswitch_bs_msec;
+static uint32_t autoswitch_swallow_release;
 static struct wl_list autoswitch_kbs;
 
 static void
 autoswitch_reset_all(void)
 {
+	autoswitch_swallow_release = 0;
 	autoswitch_reset(&autoswitch);
 	autoswitch_clear_revert(&autoswitch);
 }
@@ -126,9 +128,19 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 {
 	struct wlr_keyboard *kb = &group->wlr_group->keyboard;
 	uint32_t eff_layout;
+	xkb_mod_index_t caps_idx;
+	uint8_t shifted;
+	uint8_t caps_locked;
 
 	if (locked || autoswitch.replaying)
 		return 0;
+
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED &&
+			autoswitch_swallow_release &&
+			event->keycode == autoswitch_swallow_release) {
+		autoswitch_swallow_release = 0;
+		return 1;
+	}
 
 	if (event->keycode == KEY_BACKSPACE &&
 			event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
@@ -159,6 +171,7 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 		if (autoswitch_on_boundary(&autoswitch, event->keycode,
 				(group->mods & WLR_MODIFIER_SHIFT) != 0,
 				eff_layout)) {
+			autoswitch_swallow_release = event->keycode;
 			autoswitch_set_layout(kb, eff_layout ^ 1);
 			autoswitch_replay(kb, event->time_msec,
 					autoswitch.last_switch.len - 1,
@@ -180,10 +193,13 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 			event->keycode == KEY_SLASH) {
 		eff_layout = xkb_state_serialize_layout(kb->xkb_state,
 				XKB_STATE_LAYOUT_EFFECTIVE);
+		shifted = (group->mods & WLR_MODIFIER_SHIFT) != 0;
+		caps_idx = xkb_keymap_mod_get_index(kb->keymap,
+				XKB_MOD_NAME_CAPS);
+		caps_locked = (caps_idx != XKB_MOD_INVALID) &&
+				((kb->modifiers.locked & (1U << caps_idx)) != 0);
 		autoswitch_push_char(&autoswitch, event->keycode,
-				(group->mods & WLR_MODIFIER_SHIFT) != 0,
-				(group->mods & WLR_MODIFIER_SHIFT) != 0,
-				eff_layout);
+				shifted, shifted ^ caps_locked, eff_layout);
 	} else {
 		autoswitch_reset_all();
 	}
