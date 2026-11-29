@@ -524,8 +524,8 @@ as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layo
 	if (!as_score_slice(buf, len, active_layout, &s))
 		return 1;
 	if (active_layout == AS_LAYOUT_US)
-		return s.hard_en || s.en > s.ru;
-	return s.hard_ru || s.ru > s.en;
+		return s.hard_en || (s.letters >= 2 && s.en > s.ru);
+	return s.hard_ru || (s.letters >= 2 && s.ru > s.en);
 }
 
 static inline int

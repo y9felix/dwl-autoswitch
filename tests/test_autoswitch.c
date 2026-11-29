@@ -99,9 +99,17 @@ char_to_keycode(char c, uint8_t *shifted)
 	case '@':
 		*shifted = 1;
 		return KEY_2;
+	case '&':
+		*shifted = 1;
+		return KEY_7;
 	case '0': return KEY_0;
 	case '1': return KEY_1;
 	case '2': return KEY_2;
+	case '3': return KEY_3;
+	case '4': return KEY_4;
+	case '5': return KEY_5;
+	case '6': return KEY_6;
+	case '7': return KEY_7;
 	case ' ': return KEY_SPACE;
 	case '\n': return KEY_ENTER;
 	default: return 0;
@@ -474,6 +482,11 @@ sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
 	case KEY_0: return shifted ? ')' : '0';
 	case KEY_1: return shifted ? '!' : '1';
 	case KEY_2: return shifted ? '@' : '2';
+	case KEY_3: return shifted ? '#' : '3';
+	case KEY_4: return shifted ? '$' : '4';
+	case KEY_5: return shifted ? '%' : '5';
+	case KEY_6: return shifted ? '^' : '6';
+	case KEY_7: return shifted ? '&' : '7';
 	case KEY_8: return shifted ? '*' : '8';
 	case KEY_9: return shifted ? '(' : '9';
 	default: return 0;
@@ -576,11 +589,144 @@ test_sim_smoke(void)
 	}
 }
 
+static void
+sim_expect(uint32_t init_layout, const char *seq, const char *expected,
+    int max_switches)
+{
+	struct sim_screen s;
+
+	sim_init(&s, init_layout);
+	sim_type_keys(&s, seq);
+	if (strcmp(s.buf, expected)) {
+		fprintf(stderr, "FAIL: seq='%s'\n  expected='%s'\n  got     ='%s'\n",
+		    seq, expected, s.buf);
+		exit(1);
+	}
+	if (max_switches >= 0 && s.switches > max_switches) {
+		fprintf(stderr, "FAIL: seq='%s' switches=%d > max=%d\n",
+		    seq, s.switches, max_switches);
+		exit(1);
+	}
+}
+
+static void
+test_real_world(void)
+{
+	static const char *const no_fp_us[] = {
+		"git commit -m \"fix bug\" ",
+		"ssh user@host ",
+		"grep -rn foo src/ ",
+		"sudo systemctl restart ",
+		"curl https://example.com/api/v1 ",
+		"rm -rf tmp ",
+		"const char *ptr ",
+		"printf(\"hello\\n\"); ",
+		"{foo bar} ",
+		"<div class=\"x\"> ",
+		"uint32_t malloc sizeof dwl xkb tmux nvim ",
+		"ok lol idk btw imo tbh fyi thx plz sry np gg "
+	};
+	static const char suf[7] = "fjbtdy";
+	struct sim_screen s;
+	size_t i;
+	char tok[16];
+
+	sim_expect(AS_LAYOUT_US,
+	    "\"nj ntcn/ {jhjij? lfdfq/ :bpym b <skj ltkj&\n",
+	    "Это тест. Хорошо, давай. Жизнь и Было дело?\n", -1);
+	sim_expect(AS_LAYOUT_RU,
+	    "Hello world. I don't stop, really.\n",
+	    "Hello world. I don't stop, really.\n", -1);
+
+	sim_expect(AS_LAYOUT_RU,
+	    "gjabrcbk bug d jcyjdyjv ",
+	    "пофиксил bug в основном ", 2);
+	sim_expect(AS_LAYOUT_RU,
+	    "pfgeibk fix yf cthdth ",
+	    "запушил fix на сервер ", 2);
+
+	for (i = 0; i < sizeof(no_fp_us) / sizeof(no_fp_us[0]); i++)
+		sim_expect(AS_LAYOUT_US, no_fp_us[i], no_fp_us[i], 0);
+	sim_expect(AS_LAYOUT_RU, "ghbd cgc [p yjhv of ",
+	    "прив спс хз норм ща ", 0);
+
+	sim_expect(AS_LAYOUT_US, "ghbdxx\b\btn ", "привет ", 1);
+	sim_expect(AS_LAYOUT_US, "hello \bworld ", "helloworld ", 0);
+	sim_expect(AS_LAYOUT_US, "no  ", "no  ", 0);
+
+	sim_init(&s, AS_LAYOUT_US);
+	s.caps = 1;
+	sim_type_keys(&s, "pdf ");
+	if (strcmp(s.buf, "PDF ") || s.switches) {
+		fprintf(stderr, "FAIL: CapsLock 'pdf' got '%s' sw=%d\n",
+		    s.buf, s.switches);
+		exit(1);
+	}
+	sim_init(&s, AS_LAYOUT_US);
+	s.caps = 1;
+	sim_type_keys(&s, "ghbdtn ");
+	if (strcmp(s.buf, "ПРИВЕТ ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: CapsLock 'ghbdtn' got '%s'\n", s.buf);
+		exit(1);
+	}
+
+	sim_init(&s, AS_LAYOUT_US);
+	for (i = 0; i < 70; i++)
+		sim_press(&s, KEY_A, 0);
+	sim_type_keys(&s, "\b\b ghbdtn ");
+	if (s.layout != AS_LAYOUT_RU || !strstr(s.buf, " привет ")) {
+		fprintf(stderr, "FAIL: 70-char overflow test got '%s'\n", s.buf);
+		exit(1);
+	}
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "ghbdtn ");
+	if (s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: ring wrap setup failed\n");
+		exit(1);
+	}
+	sim_f11(&s);
+	for (i = 0; i < AS_REVERT_RING; i++) {
+		tok[0] = 'g';
+		tok[1] = 'h';
+		tok[2] = 'b';
+		tok[3] = 'd';
+		tok[4] = 't';
+		tok[5] = 'n';
+		tok[6] = suf[i % 6];
+		tok[7] = suf[i / 6];
+		tok[8] = ' ';
+		tok[9] = '\0';
+		s.layout = AS_LAYOUT_US;
+		sim_type_keys(&s, tok);
+		if (s.layout != AS_LAYOUT_RU) {
+			fprintf(stderr, "FAIL: ring filler %zu did not flip\n", i);
+			exit(1);
+		}
+		sim_f11(&s);
+	}
+	s.layout = AS_LAYOUT_US;
+	sim_type_keys(&s, "ghbdtn ");
+	if (s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: evicted revert entry did not flip\n");
+		exit(1);
+	}
+	s.layout = AS_LAYOUT_US;
+	tok[6] = "fjbtdy"[31 % 6];
+	tok[7] = "fjbtdy"[31 / 6];
+	sim_type_keys(&s, tok);
+	if (s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: recent revert entry should stay blocked\n");
+		exit(1);
+	}
+}
+
 int
 main(void)
 {
 	test_detector();
 	test_state_machine();
 	test_sim_smoke();
+	test_real_world();
 	return 0;
 }
