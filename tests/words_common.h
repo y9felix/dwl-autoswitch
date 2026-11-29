@@ -106,6 +106,7 @@ encode_word(const char *w, int is_ru, struct as_key *out)
 			return 0;
 		out[n].keycode = kc;
 		out[n].shifted = 0;
+		out[n].upper = 0;
 		out[n].is_space = 0;
 		n++;
 	}

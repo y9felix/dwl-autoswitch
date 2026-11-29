@@ -76,6 +76,7 @@ build_keys(const char *s, struct as_key *out)
 		kc = char_to_keycode(s[i], &shifted);
 		out[n].keycode = kc;
 		out[n].shifted = shifted;
+		out[n].upper = shifted;
 		out[n].is_space = (s[i] == ' ');
 		n++;
 	}
@@ -107,7 +108,7 @@ type_word(struct autoswitch_state *as, const char *s, uint32_t layout)
 
 	for (i = 0; s[i]; i++) {
 		kc = char_to_keycode(s[i], &shifted);
-		autoswitch_push_char(as, kc, shifted, layout);
+		autoswitch_push_char(as, kc, shifted, shifted, layout);
 	}
 }
 
@@ -176,7 +177,16 @@ test_detector(void)
 static void
 test_state_machine(void)
 {
+	static const uint32_t pat[6] = {
+		KEY_G, KEY_H, KEY_B, KEY_D, KEY_T, KEY_N
+	};
+	struct as_key caps_keys[3] = {
+		{ KEY_P, 0, 1, 0 },
+		{ KEY_D, 0, 1, 0 },
+		{ KEY_F, 0, 1, 0 }
+	};
 	struct autoswitch_state as;
+	size_t j;
 
 	memset(&as, 0, sizeof(as));
 
@@ -192,7 +202,7 @@ test_state_machine(void)
 		exit(1);
 	}
 
-	autoswitch_push_char(&as, KEY_A, 0, AS_LAYOUT_RU);
+	autoswitch_push_char(&as, KEY_A, 0, 0, AS_LAYOUT_RU);
 	if (as.last_switch.valid) {
 		fprintf(stderr, "FAIL: last_switch should clear on next key\n");
 		exit(1);
@@ -276,6 +286,28 @@ test_state_machine(void)
 	type_word(&as, "ghbdtn", AS_LAYOUT_US);
 	if (autoswitch_on_boundary(&as, KEY_ENTER, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: reverted token should not re-flip on Enter\n");
+		exit(1);
+	}
+
+	autoswitch_reset(&as);
+	for (j = 0; j < AS_MAX_KEYS; j++)
+		autoswitch_push_char(&as, pat[j % 6], 0, 0, AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != AS_MAX_KEYS + 1) {
+		fprintf(stderr, "FAIL: 64-char boundary should record len 65\n");
+		exit(1);
+	}
+	autoswitch_reset(&as);
+	for (j = 0; j < AS_MAX_KEYS + 5; j++)
+		autoswitch_push_char(&as, j < 60 ? KEY_Q : KEY_Z, 0, 0,
+		    AS_LAYOUT_US);
+	autoswitch_pop_backspace(&as);
+	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: overflowed token should not partial-flip\n");
+		exit(1);
+	}
+	if (autoswitch_should_flip(caps_keys, 3, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: CapsLock 'pdf' should be skipped\n");
 		exit(1);
 	}
 

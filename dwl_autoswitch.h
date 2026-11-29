@@ -182,6 +182,7 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 				XKB_STATE_LAYOUT_EFFECTIVE);
 		autoswitch_push_char(&autoswitch, event->keycode,
 				(group->mods & WLR_MODIFIER_SHIFT) != 0,
+				(group->mods & WLR_MODIFIER_SHIFT) != 0,
 				eff_layout);
 	} else {
 		autoswitch_reset_all();

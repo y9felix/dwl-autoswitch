@@ -73,7 +73,7 @@ main(int argc, char **argv)
 				en_total++;
 
 			for (i = 0; i < len; i++)
-				autoswitch_push_char(&as, kbuf[i].keycode, 0, layout);
+				autoswitch_push_char(&as, kbuf[i].keycode, 0, 0, layout);
 			flipped = autoswitch_on_boundary(&as, KEY_SPACE, 0, layout);
 			if (flipped) {
 				switches++;

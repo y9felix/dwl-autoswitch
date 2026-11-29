@@ -8,13 +8,14 @@ enum {
 struct as_key {
 	uint32_t keycode;
 	uint8_t shifted;
+	uint8_t upper;
 	uint8_t is_space;
 };
 
 struct autoswitch_revert {
 	int valid;
 	uint32_t orig_layout;
-	struct as_key keys[AS_MAX_KEYS];
+	struct as_key keys[AS_MAX_KEYS + 1];
 	size_t len;
 };
 
@@ -22,6 +23,7 @@ struct autoswitch_state {
 	struct as_key keys[AS_MAX_KEYS];
 	size_t len;
 	uint8_t word_count;
+	uint8_t overflowed;
 	uint32_t layout;
 	int replaying;
 	struct autoswitch_revert last_switch;
@@ -159,7 +161,7 @@ as_lookup_key(uint32_t keycode)
 	return NULL;
 }
 
-static int
+static inline int
 as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout)
 {
 	if (keycode >= KEY_1 && keycode <= KEY_EQUAL)
@@ -178,7 +180,7 @@ as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout)
 	return 0;
 }
 
-static int
+static inline int
 as_ru_impossible_pair(int prev_ru, int cur_ru)
 {
 	if (cur_ru == 26 || cur_ru == 27 || cur_ru == 28) {
@@ -197,7 +199,7 @@ as_ru_impossible_pair(int prev_ru, int cur_ru)
 	return 0;
 }
 
-static int
+static inline int
 as_is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
 {
 	size_t rem = 0;
@@ -221,13 +223,13 @@ as_is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
 	return 0;
 }
 
-static int
+static inline int
 as_is_en_vowel(int en)
 {
 	return en == 0 || en == 4 || en == 8 || en == 14 || en == 20 || en == 24;
 }
 
-static int
+static inline int
 as_is_ru_vowel(int ru)
 {
 	return ru == 0 || ru == 5 || ru == 8 || ru == 14 || ru == 19 ||
@@ -247,7 +249,7 @@ struct as_slice_score {
 	int all_caps;
 };
 
-static int
+static inline int
 as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
     struct as_slice_score *out)
 {
@@ -302,7 +304,7 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 		letter_count++;
 		cur_word_len++;
 
-		if (buf[i].shifted) {
+		if (buf[i].upper) {
 			if (cur_word_len > 1)
 				w_mid_upper = 1;
 		} else {
@@ -377,7 +379,7 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	return letter_count > 0;
 }
 
-static int
+static inline int
 as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
 {
 	static const uint16_t en_pairs[] = {
@@ -417,7 +419,7 @@ as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
 	return 0;
 }
 
-static int
+static inline int
 autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
@@ -466,7 +468,7 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 	return (s.en - s.ru) >= margin;
 }
 
-static int
+static inline int
 as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
@@ -480,7 +482,7 @@ as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layo
 	return s.hard_ru || s.ru > s.en;
 }
 
-static int
+static inline int
 as_word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
@@ -494,14 +496,15 @@ as_word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layo
 	return !s.hard_en && (s.ru - s.en) >= 8;
 }
 
-static void
+static inline void
 autoswitch_reset(struct autoswitch_state *as)
 {
 	as->len = 0;
 	as->word_count = 0;
+	as->overflowed = 0;
 }
 
-static uint32_t
+static inline uint32_t
 as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 {
 	uint32_t h = 2166136261U;
@@ -515,7 +518,7 @@ as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 	return h ? h : 1U;
 }
 
-static int
+static inline int
 as_revert_has(const struct autoswitch_state *as, uint32_t h)
 {
 	size_t i;
@@ -527,7 +530,7 @@ as_revert_has(const struct autoswitch_state *as, uint32_t h)
 	return 0;
 }
 
-static void
+static inline void
 autoswitch_record_revert(struct autoswitch_state *as)
 {
 	uint32_t h;
@@ -540,17 +543,19 @@ autoswitch_record_revert(struct autoswitch_state *as)
 	as->revert_idx = (uint8_t)((as->revert_idx + 1) % AS_REVERT_RING);
 }
 
-static void
+static inline void
 autoswitch_clear_revert(struct autoswitch_state *as)
 {
 	as->last_switch.valid = 0;
 	as->last_switch.len = 0;
 }
 
-static void
+static inline void
 autoswitch_pop_backspace(struct autoswitch_state *as)
 {
 	autoswitch_clear_revert(as);
+	if (as->overflowed)
+		return;
 	if (!as->len || as->keys[as->len - 1].is_space) {
 		autoswitch_reset(as);
 		return;
@@ -558,7 +563,7 @@ autoswitch_pop_backspace(struct autoswitch_state *as)
 	as->len--;
 }
 
-static void
+static inline void
 autoswitch_shift_first_word(struct autoswitch_state *as)
 {
 	size_t i = 0;
@@ -578,17 +583,23 @@ autoswitch_shift_first_word(struct autoswitch_state *as)
 	as->word_count = 1;
 }
 
-static void
-autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uint32_t layout)
+static inline void
+autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode,
+    uint8_t shifted, uint8_t upper, uint32_t layout)
 {
 	autoswitch_clear_revert(as);
 	if (as->len > 0 && as->layout != layout)
 		autoswitch_reset(as);
+	if (as->overflowed)
+		return;
 	if (as->len >= AS_MAX_KEYS) {
 		if (as->word_count >= 2)
 			autoswitch_shift_first_word(as);
-		else
+		if (as->len >= AS_MAX_KEYS) {
 			autoswitch_reset(as);
+			as->overflowed = 1;
+			return;
+		}
 	}
 	if (!as->len) {
 		as->layout = layout;
@@ -596,11 +607,12 @@ autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode, uint8_t shif
 	}
 	as->keys[as->len].keycode = keycode;
 	as->keys[as->len].shifted = shifted;
+	as->keys[as->len].upper = upper;
 	as->keys[as->len].is_space = 0;
 	as->len++;
 }
 
-static int
+static inline int
 autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
 {
 	size_t i;
@@ -609,7 +621,7 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 	const struct as_key *w2;
 	int do_flip = 0;
 
-	if (!as->len || as->layout != layout) {
+	if (as->overflowed || !as->len || as->layout != layout) {
 		autoswitch_reset(as);
 		return 0;
 	}
