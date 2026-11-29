@@ -77,10 +77,33 @@ char_to_keycode(char c, uint8_t *shifted)
 	case '>':
 		*shifted = 1;
 		return KEY_DOT;
+	case '?':
+		*shifted = 1;
+		return KEY_SLASH;
+	case '+':
+		*shifted = 1;
+		return KEY_EQUAL;
+	case '|':
+		*shifted = 1;
+		return KEY_BACKSLASH;
+	case '\\': return KEY_BACKSLASH;
+	case '*':
+		*shifted = 1;
+		return KEY_8;
+	case '(':
+		*shifted = 1;
+		return KEY_9;
+	case ')':
+		*shifted = 1;
+		return KEY_0;
+	case '@':
+		*shifted = 1;
+		return KEY_2;
 	case '0': return KEY_0;
 	case '1': return KEY_1;
 	case '2': return KEY_2;
 	case ' ': return KEY_SPACE;
+	case '\n': return KEY_ENTER;
 	default: return 0;
 	}
 }
@@ -358,10 +381,206 @@ test_state_machine(void)
 	}
 }
 
+struct sim_screen {
+	char buf[1024];
+	size_t len;
+	uint32_t layout;
+	uint8_t caps;
+	struct autoswitch_state as;
+	int switches;
+};
+
+static void
+sim_init(struct sim_screen *s, uint32_t layout)
+{
+	memset(s, 0, sizeof(*s));
+	s->layout = layout;
+}
+
+static void
+sim_append_cp(struct sim_screen *s, uint32_t cp)
+{
+	if (!cp)
+		return;
+	if (cp < 0x80) {
+		if (s->len + 1 >= sizeof(s->buf))
+			return;
+		s->buf[s->len++] = (char)cp;
+	} else {
+		if (s->len + 2 >= sizeof(s->buf))
+			return;
+		s->buf[s->len++] = (char)(0xC0U | (cp >> 6));
+		s->buf[s->len++] = (char)(0x80U | (cp & 0x3FU));
+	}
+	s->buf[s->len] = '\0';
+}
+
+static void
+sim_pop_cp(struct sim_screen *s)
+{
+	if (!s->len)
+		return;
+	s->len--;
+	while (s->len > 0 && ((unsigned char)s->buf[s->len] & 0xC0U) == 0x80U)
+		s->len--;
+	s->buf[s->len] = '\0';
+}
+
+static uint32_t
+sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
+{
+	const struct as_keymap_entry *ent;
+	uint8_t upper;
+
+	if (kc == KEY_SPACE)
+		return ' ';
+	if (kc == KEY_ENTER)
+		return '\n';
+
+	ent = as_lookup_key(kc);
+	if (layout == AS_LAYOUT_RU) {
+		if (ent && ent->ru >= 0) {
+			upper = (uint8_t)(shifted ^ caps);
+			if (ent->ru == 32)
+				return upper ? 0x0401U : 0x0451U;
+			return (uint32_t)(upper ? 0x0410U : 0x0430U) +
+			    (uint32_t)ent->ru;
+		}
+		if (kc == KEY_SLASH)
+			return shifted ? ',' : '.';
+		if (kc == KEY_7 && shifted)
+			return '?';
+		if (kc == KEY_2 && shifted)
+			return '"';
+		return 0;
+	}
+
+	if (ent && ent->en >= 0) {
+		upper = (uint8_t)(shifted ^ caps);
+		return (uint32_t)(upper ? 'A' : 'a') + (uint32_t)ent->en;
+	}
+	switch (kc) {
+	case KEY_LEFTBRACE: return shifted ? '{' : '[';
+	case KEY_RIGHTBRACE: return shifted ? '}' : ']';
+	case KEY_SEMICOLON: return shifted ? ':' : ';';
+	case KEY_APOSTROPHE: return shifted ? '"' : '\'';
+	case KEY_GRAVE: return shifted ? '~' : '`';
+	case KEY_COMMA: return shifted ? '<' : ',';
+	case KEY_DOT: return shifted ? '>' : '.';
+	case KEY_SLASH: return shifted ? '?' : '/';
+	case KEY_MINUS: return shifted ? '_' : '-';
+	case KEY_EQUAL: return shifted ? '+' : '=';
+	case KEY_BACKSLASH: return shifted ? '|' : '\\';
+	case KEY_0: return shifted ? ')' : '0';
+	case KEY_1: return shifted ? '!' : '1';
+	case KEY_2: return shifted ? '@' : '2';
+	case KEY_8: return shifted ? '*' : '8';
+	case KEY_9: return shifted ? '(' : '9';
+	default: return 0;
+	}
+}
+
+static void
+sim_press(struct sim_screen *s, uint32_t kc, uint8_t shifted)
+{
+	size_t i;
+	uint8_t upper;
+
+	if (kc == KEY_BACKSPACE) {
+		sim_pop_cp(s);
+		autoswitch_pop_backspace(&s->as);
+		return;
+	}
+	if (kc == KEY_SPACE || kc == KEY_ENTER) {
+		if (autoswitch_on_boundary(&s->as, kc, shifted, s->layout)) {
+			for (i = 0; i + 1 < s->as.last_switch.len; i++)
+				sim_pop_cp(s);
+			s->layout ^= 1;
+			s->switches++;
+			for (i = 0; i < s->as.last_switch.len; i++)
+				sim_append_cp(s, sim_kc_to_cp(
+				    s->as.last_switch.keys[i].keycode,
+				    s->as.last_switch.keys[i].shifted,
+				    s->caps, s->layout));
+			return;
+		}
+		sim_append_cp(s, sim_kc_to_cp(kc, shifted, s->caps, s->layout));
+		return;
+	}
+	if (as_lookup_key(kc) || (kc >= KEY_1 && kc <= KEY_EQUAL) ||
+	    kc == KEY_BACKSLASH || kc == KEY_SLASH) {
+		upper = (uint8_t)(shifted ^ s->caps);
+		autoswitch_push_char(&s->as, kc, shifted, upper, s->layout);
+		sim_append_cp(s, sim_kc_to_cp(kc, shifted, s->caps, s->layout));
+		return;
+	}
+	autoswitch_reset(&s->as);
+	autoswitch_clear_revert(&s->as);
+}
+
+static void
+sim_f11(struct sim_screen *s)
+{
+	size_t i;
+
+	if (!s->as.last_switch.valid)
+		return;
+	for (i = 0; i < s->as.last_switch.len; i++)
+		sim_pop_cp(s);
+	s->layout = s->as.last_switch.orig_layout;
+	for (i = 0; i < s->as.last_switch.len; i++)
+		sim_append_cp(s, sim_kc_to_cp(
+		    s->as.last_switch.keys[i].keycode,
+		    s->as.last_switch.keys[i].shifted,
+		    s->caps, s->layout));
+	autoswitch_record_revert(&s->as);
+	autoswitch_clear_revert(&s->as);
+}
+
+static void
+sim_type_keys(struct sim_screen *s, const char *seq)
+{
+	size_t i;
+	uint8_t shifted;
+	uint32_t kc;
+
+	for (i = 0; seq[i]; i++) {
+		if (seq[i] == '\b') {
+			sim_press(s, KEY_BACKSPACE, 0);
+			continue;
+		}
+		kc = char_to_keycode(seq[i], &shifted);
+		if (!kc) {
+			fprintf(stderr, "FAIL: unmapped sim char '%c'\n", seq[i]);
+			exit(1);
+		}
+		sim_press(s, kc, shifted);
+	}
+}
+
+static void
+test_sim_smoke(void)
+{
+	struct sim_screen s;
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "ghbdtn ");
+	if (strcmp(s.buf, "привет ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: sim smoke got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "ghbdtn ") || s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: sim F11 revert got '%s'\n", s.buf);
+		exit(1);
+	}
+}
+
 int
 main(void)
 {
 	test_detector();
 	test_state_machine();
+	test_sim_smoke();
 	return 0;
 }
