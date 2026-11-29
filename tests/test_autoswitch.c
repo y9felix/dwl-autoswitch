@@ -157,6 +157,22 @@ test_detector(void)
 	check_flip("HTTP", AS_LAYOUT_RU, 0);
 	check_flip("Hello World", AS_LAYOUT_US, 0);
 	check_flip("GHBDTN", AS_LAYOUT_US, 1);
+
+	check_flip("to", AS_LAYOUT_RU, 1);
+	check_flip("on", AS_LAYOUT_RU, 1);
+	check_flip("in", AS_LAYOUT_RU, 1);
+	check_flip("we", AS_LAYOUT_RU, 1);
+	{
+		static const char *const cli[] = {
+			"ls", "cd", "rg", "cp", "mv", "rm", "vi", "ps", "df",
+			"du", "ip", "id", "go", "sh", "su", "dd", "ln", "wc",
+			"tr", "cc", "ld", "ar", "nm", "jq", "fd"
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof(cli) / sizeof(cli[0]); i++)
+			check_flip(cli[i], AS_LAYOUT_US, 0);
+	}
 }
 
 static void
@@ -226,6 +242,29 @@ test_state_machine(void)
 	type_word(&as, "[jxe", AS_LAYOUT_US);
 	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: 2-word 'z [jxe' should flip\n");
+		exit(1);
+	}
+
+	autoswitch_reset(&as);
+	type_word(&as, "no", AS_LAYOUT_US);
+	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.word_count != 2) {
+		fprintf(stderr, "FAIL: 'no' in US should stay buffered\n");
+		exit(1);
+	}
+	type_word(&as, "gthtl", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US) ||
+	    as.last_switch.len != 6) {
+		fprintf(stderr, "FAIL: 'no gthtl' should flip only 'gthtl '\n");
+		exit(1);
+	}
+
+	autoswitch_reset(&as);
+	type_word(&as, "gh", AS_LAYOUT_US);
+	autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US);
+	type_word(&as, "world", AS_LAYOUT_US);
+	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: 'gh world' should not flip valid 'world'\n");
 		exit(1);
 	}
 

@@ -375,6 +375,46 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 }
 
 static int
+as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
+{
+	static const uint16_t en_pairs[] = {
+		(KEY_T << 8) | KEY_O, (KEY_O << 8) | KEY_N,
+		(KEY_I << 8) | KEY_N, (KEY_N << 8) | KEY_O,
+		(KEY_D << 8) | KEY_O, (KEY_O << 8) | KEY_R,
+		(KEY_W << 8) | KEY_E, (KEY_I << 8) | KEY_S,
+		(KEY_I << 8) | KEY_T, (KEY_A << 8) | KEY_S,
+		(KEY_M << 8) | KEY_Y, (KEY_S << 8) | KEY_O,
+		(KEY_U << 8) | KEY_P, (KEY_U << 8) | KEY_S,
+		(KEY_M << 8) | KEY_E, (KEY_B << 8) | KEY_E,
+		(KEY_A << 8) | KEY_N, (KEY_O << 8) | KEY_H,
+		(KEY_O << 8) | KEY_K, (KEY_A << 8) | KEY_M
+	};
+	static const uint16_t ru_pairs[] = {
+		(KEY_Y << 8) | KEY_F, (KEY_Y << 8) | KEY_J,
+		(KEY_J << 8) | KEY_N, (KEY_J << 8) | KEY_Y,
+		(KEY_T << 8) | KEY_Q, (KEY_B << 8) | KEY_V
+	};
+	uint16_t pair;
+	const uint16_t *tbl;
+	size_t n;
+	size_t i;
+
+	pair = (uint16_t)((buf[0].keycode << 8) | buf[1].keycode);
+	if (active_layout == AS_LAYOUT_RU) {
+		tbl = en_pairs;
+		n = sizeof(en_pairs) / sizeof(en_pairs[0]);
+	} else {
+		tbl = ru_pairs;
+		n = sizeof(ru_pairs) / sizeof(ru_pairs[0]);
+	}
+	for (i = 0; i < n; i++) {
+		if (tbl[i] == pair)
+			return 1;
+	}
+	return 0;
+}
+
+static int
 autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
@@ -396,6 +436,8 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 			return 0;
 		if (s.hard_ru && s.letters >= 2)
 			return 1;
+		if (s.words == 1 && s.letters == 2 && len == 2)
+			return as_allow_two_letter(buf, active_layout);
 		if (s.words == 1 && s.letters <= 2)
 			return 0;
 		if (s.words == 1 && s.letters <= 5 && !s.has_en_vowel) {
@@ -412,11 +454,27 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 		return 0;
 	if (s.hard_en && s.letters >= 2)
 		return 1;
+	if (s.words == 1 && s.letters == 2 && len == 2)
+		return as_allow_two_letter(buf, active_layout);
 	if (s.words == 1 && s.letters <= 2)
 		return 0;
 	if (s.words == 1 && s.en < 0)
 		return 0;
 	return (s.en - s.ru) >= margin;
+}
+
+static int
+as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layout)
+{
+	struct as_slice_score s;
+
+	if (!len)
+		return 0;
+	if (!as_score_slice(buf, len, active_layout, &s))
+		return 1;
+	if (active_layout == AS_LAYOUT_US)
+		return s.hard_en || s.en > s.ru;
+	return s.hard_ru || s.ru > s.en;
 }
 
 static int
@@ -504,13 +562,38 @@ static int
 autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
 {
 	size_t i;
+	size_t sp;
+	size_t w2_len;
+	const struct as_key *w2;
+	int do_flip = 0;
 
 	if (!as->len || as->layout != layout) {
 		autoswitch_reset(as);
 		return 0;
 	}
 
-	if (autoswitch_should_flip(as->keys, as->len, layout)) {
+	if (as->word_count >= 2) {
+		sp = 0;
+		while (sp < as->len && !as->keys[sp].is_space)
+			sp++;
+		if (sp < as->len) {
+			w2 = as->keys + sp + 1;
+			w2_len = as->len - (sp + 1);
+			if (!as_word_favors_active(as->keys, sp, layout) &&
+			    !as_word_favors_active(w2, w2_len, layout) &&
+			    autoswitch_should_flip(as->keys, as->len, layout)) {
+				do_flip = 1;
+			} else if (w2_len > 0 &&
+			    autoswitch_should_flip(w2, w2_len, layout)) {
+				autoswitch_shift_first_word(as);
+				do_flip = 1;
+			}
+		}
+	} else {
+		do_flip = autoswitch_should_flip(as->keys, as->len, layout);
+	}
+
+	if (do_flip) {
 		as->last_switch.valid = 1;
 		as->last_switch.orig_layout = layout;
 		as->last_switch.len = as->len + 1;
