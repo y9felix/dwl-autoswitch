@@ -1,8 +1,7 @@
 enum {
 	AS_LAYOUT_US = 0,
 	AS_LAYOUT_RU = 1,
-	AS_MAX_KEYS = 64,
-	AS_REVERT_RING = 32
+	AS_MAX_KEYS = 64
 };
 
 struct as_key {
@@ -17,6 +16,21 @@ struct autoswitch_revert {
 	uint32_t orig_layout;
 	struct as_key keys[AS_MAX_KEYS + 1];
 	size_t len;
+	size_t token_len;
+	struct as_key tail[AS_MAX_KEYS];
+	size_t tail_len;
+	uint8_t tail_spaces;
+	uint8_t reverted;
+};
+
+struct autoswitch_f11_op {
+	size_t bs_count;
+	uint32_t target_layout;
+	const struct as_key *keys;
+	size_t len;
+	const struct as_key *tail;
+	size_t tail_len;
+	int excl_changed;
 };
 
 struct autoswitch_state {
@@ -26,9 +40,13 @@ struct autoswitch_state {
 	uint8_t overflowed;
 	uint32_t layout;
 	int replaying;
+	struct as_key last_word[AS_MAX_KEYS];
+	size_t last_word_len;
+	uint32_t last_word_layout;
 	struct autoswitch_revert last_switch;
-	uint32_t revert_ring[AS_REVERT_RING];
-	uint8_t revert_idx;
+	uint32_t *excl;
+	size_t excl_len;
+	size_t excl_cap;
 };
 
 struct as_keymap_entry {
@@ -605,15 +623,58 @@ as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 }
 
 static inline int
-as_revert_has(const struct autoswitch_state *as, uint32_t h)
+autoswitch_excl_has(const struct autoswitch_state *as, uint32_t h)
 {
 	size_t i;
 
-	for (i = 0; i < AS_REVERT_RING; i++) {
-		if (as->revert_ring[i] == h)
+	for (i = 0; i < as->excl_len; i++) {
+		if (as->excl[i] == h)
 			return 1;
 	}
 	return 0;
+}
+
+static inline int
+autoswitch_excl_add(struct autoswitch_state *as, uint32_t h)
+{
+	uint32_t *next;
+	size_t cap;
+
+	if (!h || autoswitch_excl_has(as, h))
+		return 0;
+	if (as->excl_len >= as->excl_cap) {
+		cap = as->excl_cap ? as->excl_cap * 2 : 64;
+		next = realloc(as->excl, cap * sizeof(*next));
+		if (!next)
+			return 0;
+		as->excl = next;
+		as->excl_cap = cap;
+	}
+	as->excl[as->excl_len++] = h;
+	return 1;
+}
+
+static inline int
+autoswitch_excl_remove(struct autoswitch_state *as, uint32_t h)
+{
+	size_t i;
+
+	for (i = 0; i < as->excl_len; i++) {
+		if (as->excl[i] == h) {
+			as->excl[i] = as->excl[--as->excl_len];
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static inline void
+autoswitch_free(struct autoswitch_state *as)
+{
+	free(as->excl);
+	as->excl = NULL;
+	as->excl_len = 0;
+	as->excl_cap = 0;
 }
 
 static inline void
@@ -621,12 +682,11 @@ autoswitch_record_revert(struct autoswitch_state *as)
 {
 	uint32_t h;
 
-	if (!as->last_switch.valid || as->last_switch.len <= 1)
+	if (!as->last_switch.valid || !as->last_switch.token_len)
 		return;
-	h = as_hash_token(as->last_switch.keys, as->last_switch.len - 1,
+	h = as_hash_token(as->last_switch.keys, as->last_switch.token_len,
 	    as->last_switch.orig_layout);
-	as->revert_ring[as->revert_idx] = h;
-	as->revert_idx = (uint8_t)((as->revert_idx + 1) % AS_REVERT_RING);
+	autoswitch_excl_add(as, h);
 }
 
 static inline void
@@ -634,12 +694,26 @@ autoswitch_clear_revert(struct autoswitch_state *as)
 {
 	as->last_switch.valid = 0;
 	as->last_switch.len = 0;
+	as->last_switch.token_len = 0;
+	as->last_switch.tail_len = 0;
+	as->last_switch.tail_spaces = 0;
+	as->last_switch.reverted = 0;
 }
 
 static inline void
 autoswitch_pop_backspace(struct autoswitch_state *as)
 {
-	autoswitch_clear_revert(as);
+	as->last_word_len = 0;
+	if (as->last_switch.valid) {
+		if (as->last_switch.tail_len > 0) {
+			as->last_switch.tail_len--;
+			if (as->last_switch.tail[as->last_switch.tail_len].is_space &&
+			    as->last_switch.tail_spaces > 0)
+				as->last_switch.tail_spaces--;
+		} else {
+			autoswitch_clear_revert(as);
+		}
+	}
 	if (as->overflowed)
 		return;
 	if (!as->len || as->keys[as->len - 1].is_space) {
@@ -673,7 +747,21 @@ static inline void
 autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode,
     uint8_t shifted, uint8_t upper, uint32_t layout)
 {
-	autoswitch_clear_revert(as);
+	as->last_word_len = 0;
+	if (as->last_switch.valid) {
+		if (as->last_switch.tail_len < AS_MAX_KEYS) {
+			as->last_switch.tail[as->last_switch.tail_len].keycode =
+			    keycode;
+			as->last_switch.tail[as->last_switch.tail_len].shifted =
+			    shifted;
+			as->last_switch.tail[as->last_switch.tail_len].upper =
+			    upper;
+			as->last_switch.tail[as->last_switch.tail_len].is_space = 0;
+			as->last_switch.tail_len++;
+		} else {
+			autoswitch_clear_revert(as);
+		}
+	}
 	if (as->len > 0 && as->layout != layout)
 		autoswitch_reset(as);
 	if (as->overflowed)
@@ -708,6 +796,8 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 	int do_flip = 0;
 
 	if (as->overflowed || !as->len || as->layout != layout) {
+		autoswitch_clear_revert(as);
+		as->last_word_len = 0;
 		autoswitch_reset(as);
 		return 0;
 	}
@@ -734,13 +824,18 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 		do_flip = autoswitch_should_flip(as->keys, as->len, layout);
 	}
 
-	if (do_flip && as_revert_has(as, as_hash_token(as->keys, as->len, layout)))
+	if (do_flip &&
+	    autoswitch_excl_has(as, as_hash_token(as->keys, as->len, layout)))
 		do_flip = 0;
 
 	if (do_flip) {
 		as->last_switch.valid = 1;
 		as->last_switch.orig_layout = layout;
 		as->last_switch.len = as->len + 1;
+		as->last_switch.token_len = as->len;
+		as->last_switch.tail_len = 0;
+		as->last_switch.tail_spaces = 0;
+		as->last_switch.reverted = 0;
 		for (i = 0; i < as->len; i++)
 			as->last_switch.keys[i] = as->keys[i];
 		as->last_switch.keys[as->len].keycode = boundary_keycode;
@@ -748,8 +843,26 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 		as->last_switch.keys[as->len].upper = 0;
 		as->last_switch.keys[as->len].is_space =
 		    (boundary_keycode == KEY_SPACE);
+		as->last_word_len = 0;
 		autoswitch_reset(as);
 		return 1;
+	}
+
+	if (as->last_switch.valid) {
+		if (boundary_keycode == KEY_ENTER ||
+		    as->last_switch.tail_spaces >= 1 ||
+		    as->last_switch.tail_len >= AS_MAX_KEYS) {
+			autoswitch_clear_revert(as);
+		} else {
+			as->last_switch.tail[as->last_switch.tail_len].keycode =
+			    boundary_keycode;
+			as->last_switch.tail[as->last_switch.tail_len].shifted =
+			    shifted;
+			as->last_switch.tail[as->last_switch.tail_len].upper = 0;
+			as->last_switch.tail[as->last_switch.tail_len].is_space = 1;
+			as->last_switch.tail_len++;
+			as->last_switch.tail_spaces++;
+		}
 	}
 
 	if (boundary_keycode == KEY_SPACE && as->len + 1 < AS_MAX_KEYS &&
@@ -763,8 +876,134 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 		as->keys[as->len].is_space = 1;
 		as->len++;
 		as->word_count = 2;
+		as->last_word_len = 0;
 	} else {
+		if (boundary_keycode == KEY_SPACE && as->len + 1 <= AS_MAX_KEYS) {
+			for (i = 0; i < as->len; i++)
+				as->last_word[i] = as->keys[i];
+			as->last_word[as->len].keycode = KEY_SPACE;
+			as->last_word[as->len].shifted = shifted;
+			as->last_word[as->len].upper = 0;
+			as->last_word[as->len].is_space = 1;
+			as->last_word_len = as->len + 1;
+			as->last_word_layout = layout;
+		} else {
+			as->last_word_len = 0;
+		}
 		autoswitch_reset(as);
 	}
 	return 0;
+}
+
+static inline int
+autoswitch_f11(struct autoswitch_state *as, uint32_t cur_layout,
+    struct autoswitch_f11_op *op)
+{
+	const struct as_key *src;
+	const struct as_key *cand;
+	const struct as_key *w2;
+	struct as_slice_score s12;
+	struct as_slice_score s2;
+	size_t src_len;
+	size_t tok_len;
+	size_t sp;
+	size_t w2_len;
+	size_t cand_len;
+	size_t cand_tok;
+	size_t i;
+	uint8_t wc;
+	uint32_t h;
+	int ok12;
+	int ok2;
+	int d12;
+	int d2;
+
+	if (as->last_switch.valid) {
+		as->last_switch.reverted ^= 1;
+		op->bs_count = as->last_switch.len + as->last_switch.tail_len;
+		op->target_layout = as->last_switch.reverted ?
+		    as->last_switch.orig_layout :
+		    (as->last_switch.orig_layout ^ 1);
+		op->keys = as->last_switch.keys;
+		op->len = as->last_switch.len;
+		op->tail = as->last_switch.tail;
+		op->tail_len = as->last_switch.tail_len;
+		h = as_hash_token(as->last_switch.keys,
+		    as->last_switch.token_len, as->last_switch.orig_layout);
+		op->excl_changed = as->last_switch.reverted ?
+		    autoswitch_excl_add(as, h) :
+		    autoswitch_excl_remove(as, h);
+		as->last_word_len = 0;
+		autoswitch_reset(as);
+		return 1;
+	}
+
+	if (as->len > 0 && as->layout == cur_layout) {
+		src = as->keys;
+		src_len = as->len;
+		wc = as->word_count;
+	} else if (as->last_word_len > 0 && as->last_word_layout == cur_layout) {
+		src = as->last_word;
+		src_len = as->last_word_len;
+		wc = 1;
+	} else {
+		return 0;
+	}
+
+	tok_len = src_len;
+	if (tok_len > 0 && src[tok_len - 1].is_space)
+		tok_len--;
+	if (!tok_len)
+		return 0;
+
+	cand = src;
+	cand_len = src_len;
+	cand_tok = tok_len;
+
+	if (wc >= 2) {
+		sp = 0;
+		while (sp < tok_len && !src[sp].is_space)
+			sp++;
+		if (sp < tok_len) {
+			w2 = src + sp + 1;
+			w2_len = tok_len - (sp + 1);
+			if (w2_len > 0) {
+				ok12 = as_score_slice(src, tok_len, cur_layout,
+				    &s12);
+				ok2 = as_score_slice(w2, w2_len, cur_layout,
+				    &s2);
+				d12 = cur_layout == AS_LAYOUT_US ?
+				    (s12.ru - s12.en) : (s12.en - s12.ru);
+				d2 = cur_layout == AS_LAYOUT_US ?
+				    (s2.ru - s2.en) : (s2.en - s2.ru);
+				if (!ok12 || (ok2 && d2 >= d12)) {
+					cand = w2;
+					cand_len = src_len - (sp + 1);
+					cand_tok = w2_len;
+				}
+			}
+		}
+	}
+
+	for (i = 0; i < cand_len; i++)
+		as->last_switch.keys[i] = cand[i];
+	as->last_switch.valid = 1;
+	as->last_switch.reverted = 0;
+	as->last_switch.orig_layout = cur_layout;
+	as->last_switch.len = cand_len;
+	as->last_switch.token_len = cand_tok;
+	as->last_switch.tail_len = 0;
+	as->last_switch.tail_spaces = 0;
+
+	h = as_hash_token(as->last_switch.keys, cand_tok, cur_layout);
+	op->excl_changed = autoswitch_excl_remove(as, h);
+	op->bs_count = cand_len;
+	op->target_layout = cur_layout ^ 1;
+	op->keys = as->last_switch.keys;
+	op->len = cand_len;
+	op->tail = as->last_switch.tail;
+	op->tail_len = 0;
+	as->last_word_len = 0;
+	autoswitch_reset(as);
+	return 1;
 }

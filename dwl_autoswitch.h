@@ -13,8 +13,112 @@ static void
 autoswitch_reset_all(void)
 {
 	autoswitch_swallow_release = 0;
+	autoswitch.last_word_len = 0;
 	autoswitch_reset(&autoswitch);
 	autoswitch_clear_revert(&autoswitch);
+}
+
+static int
+autoswitch_excl_paths(char *dir, size_t dir_sz, char *path, size_t path_sz)
+{
+	const char *xdg;
+	const char *home;
+
+	xdg = getenv("XDG_DATA_HOME");
+	if (xdg && xdg[0]) {
+		if (snprintf(dir, dir_sz, "%s/dwl-autoswitch", xdg) >=
+		    (int)dir_sz)
+			return 0;
+	} else {
+		home = getenv("HOME");
+		if (!home || !home[0])
+			return 0;
+		if (snprintf(dir, dir_sz, "%s/.local/share/dwl-autoswitch",
+		    home) >= (int)dir_sz)
+			return 0;
+	}
+	return snprintf(path, path_sz, "%s/exclusions.bin", dir) < (int)path_sz;
+}
+
+static void
+autoswitch_mkdir_p(const char *dir)
+{
+	char tmp[512];
+	char *p;
+	size_t len;
+
+	len = strlen(dir);
+	if (!len || len >= sizeof(tmp))
+		return;
+	memcpy(tmp, dir, len + 1);
+	for (p = tmp + 1; *p; p++) {
+		if (*p == '/') {
+			*p = '\0';
+			mkdir(tmp, 0700);
+			*p = '/';
+		}
+	}
+	mkdir(tmp, 0700);
+}
+
+static void
+autoswitch_init_excl(void)
+{
+	char dir[512];
+	char path[544];
+	FILE *fp;
+	long sz;
+	uint32_t h;
+
+	if (!autoswitch_excl_paths(dir, sizeof(dir), path, sizeof(path)))
+		return;
+	fp = fopen(path, "rb");
+	if (!fp)
+		return;
+	if (fseek(fp, 0, SEEK_END)) {
+		fclose(fp);
+		return;
+	}
+	sz = ftell(fp);
+	if (sz <= 0 || sz > (1L << 20) || (sz % (long)sizeof(uint32_t))) {
+		fclose(fp);
+		return;
+	}
+	rewind(fp);
+	while (fread(&h, sizeof(h), 1, fp) == 1)
+		autoswitch_excl_add(&autoswitch, h);
+	fclose(fp);
+}
+
+static void
+autoswitch_save_excl(void)
+{
+	char dir[512];
+	char path[544];
+	char tmp[560];
+	FILE *fp;
+
+	if (!autoswitch_excl_paths(dir, sizeof(dir), path, sizeof(path)))
+		return;
+	autoswitch_mkdir_p(dir);
+	if (snprintf(tmp, sizeof(tmp), "%s/exclusions.bin.tmp", dir) >=
+	    (int)sizeof(tmp))
+		return;
+	fp = fopen(tmp, "wb");
+	if (!fp)
+		return;
+	if (autoswitch.excl_len > 0 &&
+	    fwrite(autoswitch.excl, sizeof(uint32_t),
+	    autoswitch.excl_len, fp) != autoswitch.excl_len) {
+		fclose(fp);
+		unlink(tmp);
+		return;
+	}
+	if (fclose(fp)) {
+		unlink(tmp);
+		return;
+	}
+	rename(tmp, path);
 }
 
 static void
@@ -75,15 +179,38 @@ autoswitch_set_layout(struct wlr_keyboard *kb, uint32_t target_layout)
 }
 
 static void
+autoswitch_replay_keys(struct wlr_keyboard *kb, uint32_t time_msec,
+		const struct as_key *buf, size_t len, uint32_t shift_mask,
+		uint32_t base_depressed, uint32_t *cur_depressed,
+		struct wlr_keyboard_modifiers *mods)
+{
+	uint32_t want;
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		want = base_depressed | (buf[i].shifted ? shift_mask : 0);
+		if (want != *cur_depressed) {
+			mods->depressed = want;
+			*cur_depressed = want;
+			wlr_seat_keyboard_notify_modifiers(seat, mods);
+		}
+		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
+				WL_KEYBOARD_KEY_STATE_PRESSED);
+		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
+				WL_KEYBOARD_KEY_STATE_RELEASED);
+	}
+}
+
+static void
 autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
-		const struct as_key *buf, size_t len)
+		const struct as_key *buf1, size_t len1,
+		const struct as_key *buf2, size_t len2)
 {
 	struct wlr_keyboard_modifiers mods;
 	xkb_mod_index_t shift_idx;
 	uint32_t shift_mask = 0;
 	uint32_t base_depressed;
 	uint32_t cur_depressed;
-	uint32_t want;
 	size_t i;
 
 	autoswitch.replaying = 1;
@@ -106,18 +233,12 @@ autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
 		wlr_seat_keyboard_notify_key(seat, time_msec, KEY_BACKSPACE,
 				WL_KEYBOARD_KEY_STATE_RELEASED);
 	}
-	for (i = 0; i < len; i++) {
-		want = base_depressed | (buf[i].shifted ? shift_mask : 0);
-		if (want != cur_depressed) {
-			mods.depressed = want;
-			cur_depressed = want;
-			wlr_seat_keyboard_notify_modifiers(seat, &mods);
-		}
-		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
-				WL_KEYBOARD_KEY_STATE_PRESSED);
-		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
-				WL_KEYBOARD_KEY_STATE_RELEASED);
-	}
+	if (buf1 && len1 > 0)
+		autoswitch_replay_keys(kb, time_msec, buf1, len1, shift_mask,
+				base_depressed, &cur_depressed, &mods);
+	if (buf2 && len2 > 0)
+		autoswitch_replay_keys(kb, time_msec, buf2, len2, shift_mask,
+				base_depressed, &cur_depressed, &mods);
 	if (cur_depressed != kb->modifiers.depressed)
 		wlr_seat_keyboard_notify_modifiers(seat, &kb->modifiers);
 	autoswitch.replaying = 0;
@@ -176,7 +297,8 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 			autoswitch_replay(kb, event->time_msec,
 					autoswitch.last_switch.len - 1,
 					autoswitch.last_switch.keys,
-					autoswitch.last_switch.len);
+					autoswitch.last_switch.len,
+					NULL, 0);
 			return 1;
 		}
 		return 0;
@@ -211,17 +333,26 @@ revertautoswitch(const Arg *arg)
 {
 	struct wlr_keyboard *kb;
 	struct timespec ts;
+	struct autoswitch_f11_op op;
+	uint32_t eff_layout;
 	uint32_t now_msec;
 
 	(void)arg;
-	if (!autoswitch.last_switch.valid || !kb_group)
+	if (!kb_group)
 		return;
 	kb = &kb_group->wlr_group->keyboard;
+	if (!kb->xkb_state)
+		return;
+	eff_layout = xkb_state_serialize_layout(kb->xkb_state,
+			XKB_STATE_LAYOUT_EFFECTIVE);
+	if (!autoswitch_f11(&autoswitch, eff_layout, &op))
+		return;
+	autoswitch_swallow_release = 0;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	now_msec = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-	autoswitch_set_layout(kb, autoswitch.last_switch.orig_layout);
-	autoswitch_replay(kb, now_msec, autoswitch.last_switch.len,
-			autoswitch.last_switch.keys, autoswitch.last_switch.len);
-	autoswitch_record_revert(&autoswitch);
-	autoswitch_clear_revert(&autoswitch);
+	autoswitch_set_layout(kb, op.target_layout);
+	autoswitch_replay(kb, now_msec, op.bs_count, op.keys, op.len,
+			op.tail, op.tail_len);
+	if (op.excl_changed)
+		autoswitch_save_excl();
 }

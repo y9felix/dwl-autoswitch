@@ -293,10 +293,11 @@ test_state_machine(void)
 	}
 
 	autoswitch_push_char(&as, KEY_A, 0, 0, AS_LAYOUT_RU);
-	if (as.last_switch.valid) {
-		fprintf(stderr, "FAIL: last_switch should clear on next key\n");
+	if (!as.last_switch.valid || as.last_switch.tail_len != 1) {
+		fprintf(stderr, "FAIL: last_switch should buffer tail on next key\n");
 		exit(1);
 	}
+	autoswitch_clear_revert(&as);
 	type_word(&as, "meow", AS_LAYOUT_US);
 	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: 'meow' should not flip\n");
@@ -407,6 +408,7 @@ test_state_machine(void)
 		fprintf(stderr, "FAIL: reset/clear_revert failed\n");
 		exit(1);
 	}
+	autoswitch_free(&as);
 }
 
 struct sim_screen {
@@ -563,20 +565,20 @@ sim_press(struct sim_screen *s, uint32_t kc, uint8_t shifted)
 static void
 sim_f11(struct sim_screen *s)
 {
+	struct autoswitch_f11_op op;
 	size_t i;
 
-	if (!s->as.last_switch.valid)
+	if (!autoswitch_f11(&s->as, s->layout, &op))
 		return;
-	for (i = 0; i < s->as.last_switch.len; i++)
+	for (i = 0; i < op.bs_count; i++)
 		sim_pop_cp(s);
-	s->layout = s->as.last_switch.orig_layout;
-	for (i = 0; i < s->as.last_switch.len; i++)
-		sim_append_cp(s, sim_kc_to_cp(
-		    s->as.last_switch.keys[i].keycode,
-		    s->as.last_switch.keys[i].shifted,
-		    s->caps, s->layout));
-	autoswitch_record_revert(&s->as);
-	autoswitch_clear_revert(&s->as);
+	s->layout = op.target_layout;
+	for (i = 0; i < op.len; i++)
+		sim_append_cp(s, sim_kc_to_cp(op.keys[i].keycode,
+		    op.keys[i].shifted, s->caps, s->layout));
+	for (i = 0; i < op.tail_len; i++)
+		sim_append_cp(s, sim_kc_to_cp(op.tail[i].keycode,
+		    op.tail[i].shifted, s->caps, s->layout));
 }
 
 static void
@@ -616,6 +618,14 @@ test_sim_smoke(void)
 		fprintf(stderr, "FAIL: sim F11 revert got '%s'\n", s.buf);
 		exit(1);
 	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "привет ") || s.layout != AS_LAYOUT_RU ||
+	    s.as.excl_len) {
+		fprintf(stderr, "FAIL: sim F11 undo got '%s' excl=%zu\n",
+		    s.buf, s.as.excl_len);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
 }
 
 static void
@@ -636,6 +646,7 @@ sim_expect(uint32_t init_layout, const char *seq, const char *expected,
 		    seq, s.switches, max_switches);
 		exit(1);
 	}
+	autoswitch_free(&s.as);
 }
 
 static void
@@ -731,11 +742,11 @@ test_real_world(void)
 	sim_init(&s, AS_LAYOUT_US);
 	sim_type_keys(&s, "ghbdtn ");
 	if (s.layout != AS_LAYOUT_RU) {
-		fprintf(stderr, "FAIL: ring wrap setup failed\n");
+		fprintf(stderr, "FAIL: unbounded setup failed\n");
 		exit(1);
 	}
 	sim_f11(&s);
-	for (i = 0; i < AS_REVERT_RING; i++) {
+	for (i = 0; i < 36; i++) {
 		tok[0] = 'g';
 		tok[1] = 'h';
 		tok[2] = 'b';
@@ -749,25 +760,77 @@ test_real_world(void)
 		s.layout = AS_LAYOUT_US;
 		sim_type_keys(&s, tok);
 		if (s.layout != AS_LAYOUT_RU) {
-			fprintf(stderr, "FAIL: ring filler %zu did not flip\n", i);
+			fprintf(stderr, "FAIL: excl filler %zu did not flip\n", i);
 			exit(1);
 		}
 		sim_f11(&s);
 	}
 	s.layout = AS_LAYOUT_US;
 	sim_type_keys(&s, "ghbdtn ");
-	if (s.layout != AS_LAYOUT_RU) {
-		fprintf(stderr, "FAIL: evicted revert entry did not flip\n");
-		exit(1);
-	}
-	s.layout = AS_LAYOUT_US;
-	tok[6] = suf[31 % 6];
-	tok[7] = suf[31 / 6];
-	sim_type_keys(&s, tok);
 	if (s.layout != AS_LAYOUT_US) {
-		fprintf(stderr, "FAIL: recent revert entry should stay blocked\n");
+		fprintf(stderr, "FAIL: 37th excl entry should stay blocked\n");
 		exit(1);
 	}
+	autoswitch_free(&s.as);
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "pdf he ");
+	if (strcmp(s.buf, "зва ру ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: delayed FP setup got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "pdf he ") || s.layout != AS_LAYOUT_US ||
+	    !s.as.excl_len) {
+		fprintf(stderr, "FAIL: delayed FP revert got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "зва ру ") || s.layout != AS_LAYOUT_RU ||
+	    s.as.excl_len) {
+		fprintf(stderr, "FAIL: delayed FP undo got '%s' excl=%zu\n",
+		    s.buf, s.as.excl_len);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+
+	sim_init(&s, AS_LAYOUT_RU);
+	sim_type_keys(&s, "event ");
+	if (strcmp(s.buf, "умуте ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: FN setup got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "event ") || s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: FN F11 after reset got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "умуте ") || s.layout != AS_LAYOUT_RU ||
+	    !s.as.excl_len) {
+		fprintf(stderr, "FAIL: FN F11 undo got '%s'\n", s.buf);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+
+	sim_init(&s, AS_LAYOUT_RU);
+	sim_type_keys(&s, "event");
+	sim_f11(&s);
+	if (strcmp(s.buf, "event") || s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: mid-word FN F11 got '%s'\n", s.buf);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "ghbdtn foo bar ");
+	sim_f11(&s);
+	if (strncmp(s.buf, "привет", 12)) {
+		fprintf(stderr, "FAIL: tail should expire after 2 spaces: '%s'\n",
+		    s.buf);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
 }
 
 int

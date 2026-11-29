@@ -1,62 +1,20 @@
---- a/Makefile	2026-11-28 00:42:03.988801797 +0700
-+++ b/Makefile	2026-11-28 00:42:03.987995886 +0700
-@@ -17,7 +17,7 @@
- LDLIBS    = `$(PKG_CONFIG) --libs $(PKGS)` $(WLR_LIBS) -lm $(LIBS)
+diff --git a/dwl.c b/dwl.c
+index 4fdbf74..e58113a 100644
+--- a/dwl.c
++++ b/dwl.c
+@@ -859,6 +859,7 @@ cleanup(void)
+ 	char **name;
  
- all: dwl
--dwl: dwl.c client.h config.h ime.h util.h config.mk cursor-shape-v1-protocol.h \
-+dwl: dwl.c client.h config.h ime.h autoswitch.h dwl_autoswitch.h util.h config.mk cursor-shape-v1-protocol.h \
- 	ext-image-copy-capture-v1-protocol.h \
- 	pointer-constraints-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h \
- 	wlr-output-power-management-unstable-v1-protocol.h xdg-shell-protocol.h
---- a/dwl.c	2026-11-28 00:42:03.990494151 +0700
-+++ b/dwl.c	2026-11-28 00:42:03.989447755 +0700
-@@ -343,6 +343,7 @@
- static void printstatus(void);
- static void powermgrsetmode(struct wl_listener *listener, void *data);
- static void quit(const Arg *arg);
-+static void revertautoswitch(const Arg *arg);
- static void rendermon(struct wl_listener *listener, void *data);
- static void requestdecorationmode(struct wl_listener *listener, void *data);
- static void requeststartdrag(struct wl_listener *listener, void *data);
-@@ -513,6 +514,8 @@
- #include "client.h"
+ 	cleanuplisteners();
++	autoswitch_free(&autoswitch);
+ #ifdef XWAYLAND
+ 	wlr_xwayland_destroy(xwayland);
+ 	xwayland = NULL;
+@@ -2933,6 +2934,7 @@ setup(void)
+ 	 * backend. */
+ 	wl_list_init(&mons);
+ 	wl_signal_add(&backend->events.new_output, &new_output);
++	autoswitch_init_excl();
  
- #include "ime.h"
-+#include "autoswitch.h"
-+#include "dwl_autoswitch.h"
- 
- /* function implementations */
- void
-@@ -742,6 +745,7 @@
- 	switch (event->state) {
- 	case WL_POINTER_BUTTON_STATE_PRESSED:
- 		cursor_mode = CurPressed;
-+		autoswitch_reset_all();
- 		selmon = xytomon(cursor->x, cursor->y);
- 		if (locked)
- 			break;
-@@ -1108,6 +1112,7 @@
- 
- 	/* Add the new keyboard to the group */
- 	wlr_keyboard_group_add_keyboard(kb_group->wlr_group, keyboard);
-+	autoswitch_add_kb(keyboard);
- }
- 
- KeyboardGroup *
-@@ -1583,6 +1588,7 @@
- 	if (locked)
- 		return;
- 
-+	autoswitch_reset_all();
- 
- 	/* Raise client in stacking order if requested */
- 	if (c && lift)
-@@ -1813,6 +1819,8 @@
- 		return; /* Don't pass to the client the release event of a handled key-press */
- 	}
- 	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
-+	if (autoswitch_handle_key(group, event))
-+		return;
- 	/* Pass unhandled keycodes along to the client. */
- 	wlr_seat_keyboard_notify_key(seat, event->time_msec,
+ 	/* Set up our client lists, the xdg-shell and the layer-shell. The xdg-shell is a
+ 	 * Wayland protocol which is used for application windows. For more
