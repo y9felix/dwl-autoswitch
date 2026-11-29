@@ -705,6 +705,7 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 			as->last_switch.keys[i] = as->keys[i];
 		as->last_switch.keys[as->len].keycode = boundary_keycode;
 		as->last_switch.keys[as->len].shifted = shifted;
+		as->last_switch.keys[as->len].upper = 0;
 		as->last_switch.keys[as->len].is_space =
 		    (boundary_keycode == KEY_SPACE);
 		autoswitch_reset(as);
@@ -718,6 +719,7 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 			autoswitch_shift_first_word(as);
 		as->keys[as->len].keycode = KEY_SPACE;
 		as->keys[as->len].shifted = shifted;
+		as->keys[as->len].upper = 0;
 		as->keys[as->len].is_space = 1;
 		as->len++;
 		as->word_count = 2;
