@@ -269,6 +269,19 @@ test_state_machine(void)
 	}
 
 	autoswitch_reset(&as);
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (!autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: 'ghbdtn' should flip before revert test\n");
+		exit(1);
+	}
+	autoswitch_record_revert(&as);
+	type_word(&as, "ghbdtn", AS_LAYOUT_US);
+	if (autoswitch_on_boundary(&as, KEY_ENTER, 0, AS_LAYOUT_US)) {
+		fprintf(stderr, "FAIL: reverted token should not re-flip on Enter\n");
+		exit(1);
+	}
+
+	autoswitch_reset(&as);
 	autoswitch_clear_revert(&as);
 	if (as.len || as.last_switch.valid) {
 		fprintf(stderr, "FAIL: reset/clear_revert failed\n");

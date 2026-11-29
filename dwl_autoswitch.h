@@ -205,5 +205,6 @@ revertautoswitch(const Arg *arg)
 	autoswitch_set_layout(kb, autoswitch.last_switch.orig_layout);
 	autoswitch_replay(kb, now_msec, autoswitch.last_switch.len,
 			autoswitch.last_switch.keys, autoswitch.last_switch.len);
+	autoswitch_record_revert(&autoswitch);
 	autoswitch_clear_revert(&autoswitch);
 }

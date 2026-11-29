@@ -1,7 +1,8 @@
 enum {
 	AS_LAYOUT_US = 0,
 	AS_LAYOUT_RU = 1,
-	AS_MAX_KEYS = 64
+	AS_MAX_KEYS = 64,
+	AS_REVERT_RING = 32
 };
 
 struct as_key {
@@ -24,6 +25,8 @@ struct autoswitch_state {
 	uint32_t layout;
 	int replaying;
 	struct autoswitch_revert last_switch;
+	uint32_t revert_ring[AS_REVERT_RING];
+	uint8_t revert_idx;
 };
 
 struct as_keymap_entry {
@@ -498,6 +501,45 @@ autoswitch_reset(struct autoswitch_state *as)
 	as->word_count = 0;
 }
 
+static uint32_t
+as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
+{
+	uint32_t h = 2166136261U;
+	size_t i;
+
+	h = (h ^ (uint8_t)layout) * 16777619U;
+	for (i = 0; i < len; i++) {
+		h = (h ^ (buf[i].keycode & 0xffU)) * 16777619U;
+		h = (h ^ ((buf[i].keycode >> 8) & 0xffU)) * 16777619U;
+	}
+	return h ? h : 1U;
+}
+
+static int
+as_revert_has(const struct autoswitch_state *as, uint32_t h)
+{
+	size_t i;
+
+	for (i = 0; i < AS_REVERT_RING; i++) {
+		if (as->revert_ring[i] == h)
+			return 1;
+	}
+	return 0;
+}
+
+static void
+autoswitch_record_revert(struct autoswitch_state *as)
+{
+	uint32_t h;
+
+	if (!as->last_switch.valid || as->last_switch.len <= 1)
+		return;
+	h = as_hash_token(as->last_switch.keys, as->last_switch.len - 1,
+	    as->last_switch.orig_layout);
+	as->revert_ring[as->revert_idx] = h;
+	as->revert_idx = (uint8_t)((as->revert_idx + 1) % AS_REVERT_RING);
+}
+
 static void
 autoswitch_clear_revert(struct autoswitch_state *as)
 {
@@ -592,6 +634,9 @@ autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, u
 	} else {
 		do_flip = autoswitch_should_flip(as->keys, as->len, layout);
 	}
+
+	if (do_flip && as_revert_has(as, as_hash_token(as->keys, as->len, layout)))
+		do_flip = 0;
 
 	if (do_flip) {
 		as->last_switch.valid = 1;
