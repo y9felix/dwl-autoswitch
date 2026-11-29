@@ -143,6 +143,20 @@ test_detector(void)
 	check_flip("../src", AS_LAYOUT_US, 0);
 	check_flip("ghbdtn vbh", AS_LAYOUT_RU, 0);
 	check_flip("rfr ltkf", AS_LAYOUT_RU, 0);
+
+	check_flip("brhf", AS_LAYOUT_US, 1);
+	check_flip("vsnm", AS_LAYOUT_US, 1);
+	check_flip("gbnm", AS_LAYOUT_US, 1);
+	check_flip("t'c", AS_LAYOUT_RU, 0);
+	check_flip("ru,", AS_LAYOUT_RU, 0);
+	check_flip("don't", AS_LAYOUT_US, 0);
+	check_flip("hello,", AS_LAYOUT_US, 0);
+	check_flip("`krf", AS_LAYOUT_US, 1);
+	check_flip("getItem", AS_LAYOUT_US, 0);
+	check_flip("PDF", AS_LAYOUT_US, 0);
+	check_flip("HTTP", AS_LAYOUT_RU, 0);
+	check_flip("Hello World", AS_LAYOUT_US, 0);
+	check_flip("GHBDTN", AS_LAYOUT_US, 1);
 }
 
 static void

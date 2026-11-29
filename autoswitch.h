@@ -180,14 +180,41 @@ as_ru_impossible_pair(int prev_ru, int cur_ru)
 {
 	if (cur_ru == 26 || cur_ru == 27 || cur_ru == 28) {
 		if (!prev_ru || prev_ru == 5 || prev_ru == 8 ||
-		    prev_ru == 14 || prev_ru == 19 || prev_ru == 27 ||
+		    prev_ru == 9 || prev_ru == 14 || prev_ru == 19 ||
+		    prev_ru == 26 || prev_ru == 27 || prev_ru == 28 ||
 		    prev_ru == 29 || prev_ru == 30 || prev_ru == 31 ||
 		    prev_ru == 32)
 			return 1;
 	}
 	if ((prev_ru == 24 || prev_ru == 25 || prev_ru == 6 || prev_ru == 23) &&
-	    (cur_ru == 27 || cur_ru == 31 || cur_ru == 30))
+	    (cur_ru == 27 || cur_ru == 31))
 		return 1;
+	if ((prev_ru == 25 || prev_ru == 23) && cur_ru == 30)
+		return 1;
+	return 0;
+}
+
+static int
+as_is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
+{
+	size_t rem = 0;
+	uint32_t c0;
+	uint32_t c1;
+
+	while (pos + 1 + rem < len && !buf[pos + 1 + rem].is_space)
+		rem++;
+	if (rem == 1) {
+		c0 = buf[pos + 1].keycode;
+		return c0 == KEY_T || c0 == KEY_S ||
+		    c0 == KEY_M || c0 == KEY_D;
+	}
+	if (rem == 2) {
+		c0 = buf[pos + 1].keycode;
+		c1 = buf[pos + 2].keycode;
+		return (c0 == KEY_R && c1 == KEY_E) ||
+		    (c0 == KEY_V && c1 == KEY_E) ||
+		    (c0 == KEY_L && c1 == KEY_L);
+	}
 	return 0;
 }
 
@@ -211,7 +238,10 @@ struct as_slice_score {
 	int ru;
 	int hard_en;
 	int hard_ru;
-	int has_vowel;
+	int has_en_vowel;
+	int has_ru_vowel;
+	int has_camel;
+	int all_caps;
 };
 
 static int
@@ -226,7 +256,12 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	int ru_score = 0;
 	int hard_en = 0;
 	int hard_ru = 0;
-	int has_vowel = 0;
+	int has_en_vowel = 0;
+	int has_ru_vowel = 0;
+	int has_camel = 0;
+	int all_caps = 1;
+	int w_has_lower = 0;
+	int w_mid_upper = 0;
 	int prev_en = -1;
 	int prev_ru = -1;
 	const struct as_keymap_entry *ent;
@@ -234,6 +269,8 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	for (i = 0; i < len; i++) {
 		if (buf[i].is_space) {
 			if (cur_word_len > 0) {
+				if (w_has_lower && w_mid_upper)
+					has_camel = 1;
 				en_score += prev_en >= 0 ? as_en_end[prev_en] : -12;
 				if (prev_ru >= 0)
 					ru_score += as_ru_end[prev_ru];
@@ -242,6 +279,8 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 			prev_en = -1;
 			prev_ru = -1;
 			cur_word_len = 0;
+			w_has_lower = 0;
+			w_mid_upper = 0;
 			continue;
 		}
 		if (active_layout == AS_LAYOUT_RU &&
@@ -260,32 +299,41 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 		letter_count++;
 		cur_word_len++;
 
-		if (active_layout == AS_LAYOUT_US) {
-			if (as_is_en_vowel(ent->en))
-				has_vowel = 1;
-			if (ent->keycode == KEY_LEFTBRACE ||
-			    ent->keycode == KEY_RIGHTBRACE ||
-			    ent->keycode == KEY_SEMICOLON) {
-				hard_ru = 1;
-			}
-			if ((ent->keycode == KEY_COMMA ||
-			    ent->keycode == KEY_DOT) &&
-			    (cur_word_len == 1 ||
-			    (i + 1 < len && !buf[i + 1].is_space))) {
-				hard_ru = 1;
-			}
-			if (ent->keycode == KEY_APOSTROPHE &&
-			    cur_word_len == 1)
-				hard_ru = 1;
+		if (buf[i].shifted) {
+			if (cur_word_len > 1)
+				w_mid_upper = 1;
 		} else {
-			if (as_is_ru_vowel(ent->ru))
-				has_vowel = 1;
-			if (cur_word_len == 1 &&
-			    (ent->ru == 26 || ent->ru == 27 || ent->ru == 28))
-				hard_en = 1;
-			if (prev_ru >= 0 && as_ru_impossible_pair(prev_ru, ent->ru))
-				hard_en = 1;
+			all_caps = 0;
+			w_has_lower = 1;
 		}
+
+		if (as_is_en_vowel(ent->en))
+			has_en_vowel = 1;
+		if (as_is_ru_vowel(ent->ru))
+			has_ru_vowel = 1;
+
+		if (ent->keycode == KEY_LEFTBRACE ||
+		    ent->keycode == KEY_RIGHTBRACE ||
+		    ent->keycode == KEY_SEMICOLON ||
+		    ent->keycode == KEY_GRAVE) {
+			hard_ru = 1;
+		}
+		if ((ent->keycode == KEY_COMMA ||
+		    ent->keycode == KEY_DOT) &&
+		    (cur_word_len == 1 ||
+		    (i + 1 < len && !buf[i + 1].is_space))) {
+			hard_ru = 1;
+		}
+		if (ent->keycode == KEY_APOSTROPHE &&
+		    (cur_word_len == 1 ||
+		    !as_is_en_contraction(buf, len, i)))
+			hard_ru = 1;
+
+		if (cur_word_len == 1 &&
+		    (ent->ru == 26 || ent->ru == 27 || ent->ru == 28))
+			hard_en = 1;
+		if (prev_ru >= 0 && as_ru_impossible_pair(prev_ru, ent->ru))
+			hard_en = 1;
 
 		if (cur_word_len == 1) {
 			en_score += ent->en >= 0 ? as_en_start[ent->en] : -12;
@@ -306,6 +354,8 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	}
 
 	if (cur_word_len > 0) {
+		if (w_has_lower && w_mid_upper)
+			has_camel = 1;
 		en_score += prev_en >= 0 ? as_en_end[prev_en] : -12;
 		if (prev_ru >= 0)
 			ru_score += as_ru_end[prev_ru];
@@ -317,7 +367,10 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 	out->ru = ru_score;
 	out->hard_en = hard_en;
 	out->hard_ru = hard_ru;
-	out->has_vowel = has_vowel;
+	out->has_en_vowel = has_en_vowel;
+	out->has_ru_vowel = has_ru_vowel;
+	out->has_camel = has_camel;
+	out->all_caps = all_caps;
 	return letter_count > 0;
 }
 
@@ -325,6 +378,7 @@ static int
 autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
+	int margin;
 
 	if (!len)
 		return 0;
@@ -332,22 +386,37 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 	if (!as_score_slice(buf, len, active_layout, &s))
 		return 0;
 
+	if (s.has_camel || (s.all_caps && s.letters <= 5))
+		return 0;
+
+	margin = s.words >= 2 ? 16 : 15 + (int)s.letters / 2;
+
 	if (active_layout == AS_LAYOUT_US) {
+		if (s.hard_en)
+			return 0;
 		if (s.hard_ru && s.letters >= 2)
 			return 1;
 		if (s.words == 1 && s.letters <= 2)
 			return 0;
-		if (s.words == 1 && s.letters <= 5 && !s.has_vowel &&
-		    (s.letters <= 4 || s.ru < 24))
+		if (s.words == 1 && s.letters <= 5 && !s.has_en_vowel) {
+			if (!s.has_ru_vowel || s.ru < 16)
+				return 0;
+			return (s.ru - s.en) >= (margin + 8);
+		}
+		if (s.words == 1 && s.ru < 0)
 			return 0;
-		return (s.ru - s.en) >= (s.words >= 2 ? 16 : 20);
+		return (s.ru - s.en) >= margin;
 	}
 
+	if (s.hard_ru)
+		return 0;
 	if (s.hard_en && s.letters >= 2)
 		return 1;
 	if (s.words == 1 && s.letters <= 2)
 		return 0;
-	return (s.en - s.ru) >= (s.words >= 2 ? 16 : 20);
+	if (s.words == 1 && s.en < 0)
+		return 0;
+	return (s.en - s.ru) >= margin;
 }
 
 static int
