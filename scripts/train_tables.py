@@ -49,6 +49,8 @@ def train_model(words, v_size, alpha=0.5, scale=4.0, lo=-32, hi=24):
     bg_cnt = [[0.0] * v_size for _ in range(v_size)]
     total_w = 0.0
     row_tot = [0.0] * v_size
+    v_ref = 32.0
+    p_end_ref = 0.20
 
     for seq, w in words:
         total_w += w
@@ -58,15 +60,19 @@ def train_model(words, v_size, alpha=0.5, scale=4.0, lo=-32, hi=24):
             bg_cnt[a][b] += w
             row_tot[a] += w
 
-    def score_prob(cnt, tot):
+    def score_prob(cnt, tot, ref):
         p = (cnt + alpha) / (tot + v_size * alpha)
-        val = round(scale * math.log2(v_size * p))
+        val = round(scale * math.log2(p / ref))
         return max(lo, min(hi, int(val)))
 
-    start_tbl = [score_prob(start_cnt[i], total_w) for i in range(v_size)]
-    end_tbl = [score_prob(end_cnt[i], total_w) for i in range(v_size)]
+    start_tbl = [score_prob(start_cnt[i], total_w, 1.0 / v_ref) for i in range(v_size)]
+    end_tbl = [
+        score_prob(end_cnt[i], row_tot[i] + end_cnt[i], p_end_ref)
+        for i in range(v_size)
+    ]
     bg_tbl = [
-        [score_prob(bg_cnt[i][j], row_tot[i]) for j in range(v_size)]
+        [score_prob(bg_cnt[i][j], row_tot[i] + end_cnt[i], 1.0 / v_ref)
+         for j in range(v_size)]
         for i in range(v_size)
     ]
     return start_tbl, end_tbl, bg_tbl
