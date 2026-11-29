@@ -99,6 +99,9 @@ char_to_keycode(char c, uint8_t *shifted)
 	case '@':
 		*shifted = 1;
 		return KEY_2;
+	case '!':
+		*shifted = 1;
+		return KEY_1;
 	case '&':
 		*shifted = 1;
 		return KEY_7;
@@ -240,6 +243,23 @@ test_detector(void)
 	check_flip("lookup", AS_LAYOUT_RU, 1);
 	check_flip("toolbox", AS_LAYOUT_RU, 1);
 	check_flip("njdfhbz", AS_LAYOUT_US, 1);
+	check_flip("vjz", AS_LAYOUT_US, 1);
+	check_flip("hfp", AS_LAYOUT_US, 1);
+	check_flip("dfc", AS_LAYOUT_US, 1);
+	check_flip("lkz", AS_LAYOUT_US, 1);
+	check_flip("rnj", AS_LAYOUT_US, 1);
+	check_flip("new", AS_LAYOUT_RU, 1);
+	check_flip("knew", AS_LAYOUT_RU, 1);
+	check_flip("him", AS_LAYOUT_RU, 1);
+	check_flip("rke,", AS_LAYOUT_RU, 0);
+	check_flip("plz", AS_LAYOUT_US, 0);
+	check_flip("ltd", AS_LAYOUT_US, 0);
+	check_flip("ghbdtn!", AS_LAYOUT_US, 1);
+	check_flip("ghbdtn&", AS_LAYOUT_US, 1);
+	check_flip("hello!", AS_LAYOUT_RU, 1);
+	check_flip("ghbdtn..", AS_LAYOUT_US, 1);
+	check_flip("{JHJIJ", AS_LAYOUT_US, 1);
+	check_flip("hello.", AS_LAYOUT_RU, 1);
 	for (i = 0; i < sizeof(cli) / sizeof(cli[0]); i++)
 		check_flip(cli[i], AS_LAYOUT_US, 0);
 }

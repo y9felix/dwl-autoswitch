@@ -162,6 +162,41 @@ as_lookup_key(uint32_t keycode)
 }
 
 static inline int
+as_is_trail_punct_key(const struct as_key *k, int has_dot_pair)
+{
+	if (k->keycode == KEY_SLASH)
+		return 1;
+	if (k->shifted && (k->keycode == KEY_1 || k->keycode == KEY_7))
+		return 1;
+	if (!k->shifted && k->keycode == KEY_DOT && has_dot_pair)
+		return 1;
+	return 0;
+}
+
+static inline int
+as_is_trail_punct(const struct as_key *buf, size_t len, size_t pos,
+    size_t cur_word_len)
+{
+	size_t j;
+	int has_dot_pair = 0;
+
+	if (!cur_word_len)
+		return 0;
+	if ((pos + 1 < len && buf[pos + 1].keycode == KEY_DOT &&
+	    !buf[pos + 1].is_space) ||
+	    (pos > 0 && buf[pos - 1].keycode == KEY_DOT &&
+	    !buf[pos - 1].is_space))
+		has_dot_pair = 1;
+	if (!as_is_trail_punct_key(&buf[pos], has_dot_pair))
+		return 0;
+	for (j = pos + 1; j < len && !buf[j].is_space; j++) {
+		if (!as_is_trail_punct_key(&buf[j], has_dot_pair ||
+		    buf[j - 1].keycode == KEY_DOT))
+			return 0;
+	}
+	return 1;
+}
+static inline int
 as_is_ru_cap_key(uint32_t keycode)
 {
 	return keycode == KEY_LEFTBRACE || keycode == KEY_SEMICOLON ||
@@ -305,12 +340,10 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 			w_mid_upper = 0;
 			continue;
 		}
-		if (cur_word_len > 0 && buf[i].keycode == KEY_SLASH &&
-		    (i + 1 == len || buf[i + 1].is_space)) {
+		if (as_is_trail_punct(buf, len, i, cur_word_len))
 			continue;
-		}
 		allow_ru_cap = (cur_word_len == 0 && i + 1 < len &&
-		    !buf[i + 1].is_space && !buf[i + 1].shifted);
+		    !buf[i + 1].is_space);
 		if (as_is_code_or_symbol_key(buf[i].keycode, buf[i].shifted,
 		    active_layout, allow_ru_cap))
 			return 0;
@@ -366,7 +399,8 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout,
 
 		skip_en = us_open_punct ||
 		    (!buf[i].shifted &&
-		    ((cur_word_len > 3 &&
+		    (((active_layout == AS_LAYOUT_US || cur_word_len > 5) &&
+		    cur_word_len > 3 &&
 		    (ent->keycode == KEY_COMMA ||
 		    ent->keycode == KEY_DOT) &&
 		    (i + 1 == len || buf[i + 1].is_space)) ||
@@ -492,11 +526,13 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 			return 0;
 		if (s.words == 1 && s.letters <= 5 && !s.has_en_vowel &&
 		    !(buf[0].shifted && as_is_ru_cap_key(buf[0].keycode))) {
-			if (!s.has_ru_vowel || s.ru < (s.letters <= 4 ? 10 : 0))
+			if (!s.has_ru_vowel || s.ru < (s.letters == 4 ? 10 : 0))
 				return 0;
-			return (s.ru - s.en) >= (margin + 8);
+			return (s.ru - s.en) >=
+			    (s.letters == 3 ? margin + 14 : margin + 8);
 		}
-		if (s.words == 1 && s.ru < 0 && (s.ru - s.en) < 48)
+		if (s.words == 1 && s.ru < 0 &&
+		    (s.ru - s.en) < (s.ru < -10 ? 48 : margin - s.ru))
 			return 0;
 		return (s.ru - s.en) >= margin;
 	}
@@ -505,11 +541,15 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 		return 0;
 	if (s.hard_en && s.letters >= 2)
 		return 1;
+	if (s.words == 1 && s.letters >= 3 && !s.has_ru_vowel &&
+	    s.has_en_vowel && s.en >= 6)
+		return 1;
 	if (s.words == 1 && s.letters == 2 && len == 2)
 		return as_allow_two_letter(buf, active_layout);
 	if (s.words == 1 && s.letters <= 2)
 		return 0;
-	if (s.words == 1 && s.en < 0 && (s.en - s.ru) < 48)
+	if (s.words == 1 && s.en < 0 &&
+	    (s.en - s.ru) < (s.en < -10 ? 48 : margin - s.en))
 		return 0;
 	return (s.en - s.ru) >= margin;
 }
