@@ -67,6 +67,7 @@ run_pairs(const char *label, char words[1000][64], int n, int is_ru,
 			continue;
 		keys[l1].keycode = KEY_SPACE;
 		keys[l1].shifted = 0;
+		keys[l1].upper = 0;
 		keys[l1].is_space = 1;
 		l2 = encode_word(words[i + 1], is_ru, keys + l1 + 1);
 		if (!l2)

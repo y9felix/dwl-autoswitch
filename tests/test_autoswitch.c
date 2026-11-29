@@ -456,11 +456,20 @@ sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
 		}
 		if (kc == KEY_SLASH)
 			return shifted ? ',' : '.';
-		if (kc == KEY_7 && shifted)
-			return '?';
-		if (kc == KEY_2 && shifted)
-			return '"';
-		return 0;
+		switch (kc) {
+		case KEY_MINUS: return shifted ? '_' : '-';
+		case KEY_1: return shifted ? '!' : '1';
+		case KEY_2: return shifted ? '"' : '2';
+		case KEY_3: return shifted ? '#' : '3';
+		case KEY_4: return shifted ? ';' : '4';
+		case KEY_5: return shifted ? '%' : '5';
+		case KEY_6: return shifted ? ':' : '6';
+		case KEY_7: return shifted ? '?' : '7';
+		case KEY_8: return shifted ? '*' : '8';
+		case KEY_9: return shifted ? '(' : '9';
+		case KEY_0: return shifted ? ')' : '0';
+		default: return 0;
+		}
 	}
 
 	if (ent && ent->en >= 0) {
@@ -674,8 +683,28 @@ test_real_world(void)
 	for (i = 0; i < 70; i++)
 		sim_press(&s, KEY_A, 0);
 	sim_type_keys(&s, "\b\b ghbdtn ");
-	if (s.layout != AS_LAYOUT_RU || !strstr(s.buf, " привет ")) {
-		fprintf(stderr, "FAIL: 70-char overflow test got '%s'\n", s.buf);
+	if (s.layout != AS_LAYOUT_RU || s.switches != 1 || s.len != 82 ||
+	    strncmp(s.buf, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	    "aaaaaaaaaaaaaaaaaaaaaaaaaaaa привет ", 82)) {
+		fprintf(stderr, "FAIL: 70-char overflow test got '%s' sw=%d\n",
+		    s.buf, s.switches);
+		exit(1);
+	}
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "ghbdtn \b");
+	sim_f11(&s);
+	if (strcmp(s.buf, "привет") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: backspace after flip broke F11 noop: '%s'\n",
+		    s.buf);
+		exit(1);
+	}
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "z \b");
+	if (s.as.len || s.as.word_count || strcmp(s.buf, "z")) {
+		fprintf(stderr, "FAIL: backspace across space in wc=2: '%s'\n",
+		    s.buf);
 		exit(1);
 	}
 
@@ -712,8 +741,8 @@ test_real_world(void)
 		exit(1);
 	}
 	s.layout = AS_LAYOUT_US;
-	tok[6] = "fjbtdy"[31 % 6];
-	tok[7] = "fjbtdy"[31 / 6];
+	tok[6] = suf[31 % 6];
+	tok[7] = suf[31 / 6];
 	sim_type_keys(&s, tok);
 	if (s.layout != AS_LAYOUT_US) {
 		fprintf(stderr, "FAIL: recent revert entry should stay blocked\n");

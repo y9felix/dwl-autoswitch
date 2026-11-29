@@ -124,3 +124,10 @@ R арч
 R вайланд
 R клава
 R шорткат
+E cd src
+E git log
+E rm tmp
+E go run
+E npm run
+E ls src
+E git diff
