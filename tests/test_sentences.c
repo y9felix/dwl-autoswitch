@@ -78,13 +78,14 @@ main(int argc, char **argv)
 			if (flipped) {
 				switches++;
 				layout ^= 1;
-				if (prev_wrong && as.last_switch.len > len + 1) {
-					wrong_words--;
-					if (prev_is_ru)
-						ru_wrong--;
-					else
-						en_wrong--;
-					if (prev_is_ru != is_ru) {
+				if (as.last_switch.len > len + 1) {
+					if (prev_wrong) {
+						wrong_words--;
+						if (prev_is_ru)
+							ru_wrong--;
+						else
+							en_wrong--;
+					} else {
 						wrong_words++;
 						if (prev_is_ru)
 							ru_wrong++;
