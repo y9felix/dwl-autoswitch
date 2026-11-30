@@ -112,27 +112,3 @@ encode_word(const char *w, int is_ru, struct as_key *out)
 	}
 	return n;
 }
-
-static int
-load_words(const char *path, char words[1000][64])
-{
-	FILE *fp;
-	char buf[128];
-	int n = 0;
-	size_t len;
-
-	fp = fopen(path, "r");
-	if (!fp)
-		return 0;
-	while (n < 1000 && fgets(buf, sizeof(buf), fp)) {
-		len = strlen(buf);
-		while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-			buf[--len] = '\0';
-		if (len > 0 && len < 63) {
-			strcpy(words[n], buf);
-			n++;
-		}
-	}
-	fclose(fp);
-	return n;
-}

@@ -20,9 +20,15 @@ KEY_TO_EN_RU = [
     (".", -1, 30),
 ]
 
-EN_TO_KEY = {en: key for key, en, _ in KEY_TO_EN_RU if en >= 0}
-RU_TO_KEY = {ru: key for key, _, ru in KEY_TO_EN_RU if ru >= 0}
-KEY_MAP = {key: (en, ru) for key, en, ru in KEY_TO_EN_RU}
+RU_TO_EN = [-1] * 33
+EN_TO_RU = [-1] * 26
+for _k, _en, _ru in KEY_TO_EN_RU:
+    RU_TO_EN[_ru] = _en
+    if _en >= 0:
+        EN_TO_RU[_en] = _ru
+
+TRI_BOUND = 33
+TRI_BASE = 34
 
 
 def load_words(path, idx_map, power=0.5):
@@ -78,24 +84,65 @@ def train_model(words, v_size, alpha=0.5, scale=4.0, lo=-32, hi=24):
     return start_tbl, end_tbl, bg_tbl
 
 
-def score_seq(seq, start_tbl, end_tbl, bg_tbl, bad_pen=-12):
-    if not seq:
-        return 0
-    s = 0
-    if seq[0] >= 0:
-        s += start_tbl[seq[0]]
-    else:
-        s += bad_pen
-    for a, b in zip(seq, seq[1:]):
-        if a >= 0 and b >= 0:
-            s += bg_tbl[a][b]
-        else:
-            s += bad_pen
-    if seq[-1] >= 0:
-        s += end_tbl[seq[-1]]
-    else:
-        s += bad_pen
-    return s
+def collect_trigrams(words, to_slot):
+    bi = {}
+    bi_tot = {}
+    tri = {}
+    tri_tot = {}
+    tot_events = 0.0
+    for seq, w in words:
+        slots = [to_slot(x) for x in seq]
+        padded = [TRI_BOUND] + slots + [TRI_BOUND]
+        for i in range(2, len(padded)):
+            a, b, c = padded[i - 2], padded[i - 1], padded[i]
+            bi[(b, c)] = bi.get((b, c), 0.0) + w
+            bi_tot[b] = bi_tot.get(b, 0.0) + w
+            tri[(a, b, c)] = tri.get((a, b, c), 0.0) + w
+            tri_tot[(a, b)] = tri_tot.get((a, b), 0.0) + w
+            tot_events += w
+    return bi, bi_tot, tri, tri_tot, tot_events
+
+
+def train_trigrams(en_words, ru_words, top_k=1500, scale=4.0,
+                   alpha_bi=0.5, k_smooth=20.0, clamp=14):
+    en_bi, en_bi_tot, en_tri, en_tri_tot, en_tot = collect_trigrams(
+        en_words, lambda x: EN_TO_RU[x]
+    )
+    ru_bi, ru_bi_tot, ru_tri, ru_tri_tot, ru_tot = collect_trigrams(
+        ru_words, lambda x: x
+    )
+
+    def residual(t, bi, bi_tot, tri, tri_tot, v_size, valid_fn):
+        a, b, c = t
+        if not (valid_fn(a) and valid_fn(b) and valid_fn(c)):
+            return 0
+        p_bi = (bi.get((b, c), 0.0) + alpha_bi) / (bi_tot.get(b, 0.0) + v_size * alpha_bi)
+        c_ab = tri_tot.get((a, b), 0.0)
+        c_abc = tri.get((a, b, c), 0.0)
+        p_tri = (c_abc + k_smooth * p_bi) / (c_ab + k_smooth)
+        val = round(scale * math.log2(p_tri / p_bi))
+        return max(-clamp, min(clamp, int(val)))
+
+    valid_en = lambda s: s == TRI_BOUND or RU_TO_EN[s] >= 0
+    valid_ru = lambda s: True
+
+    scored = []
+    for t in set(en_tri.keys()) | set(ru_tri.keys()):
+        r_en = residual(t, en_bi, en_bi_tot, en_tri, en_tri_tot, 27, valid_en)
+        r_ru = residual(t, ru_bi, ru_bi_tot, ru_tri, ru_tri_tot, 34, valid_ru)
+        diff = abs(r_en - r_ru)
+        if diff == 0:
+            continue
+        occ = en_tri.get(t, 0.0) / en_tot + ru_tri.get(t, 0.0) / ru_tot
+        scored.append((occ * diff, t, r_en, r_ru))
+
+    scored.sort(reverse=True)
+    entries = []
+    for _, (a, b, c), r_en, r_ru in scored[:top_k]:
+        tid = (a * TRI_BASE + b) * TRI_BASE + c
+        entries.append((tid, r_en, r_ru))
+    entries.sort(key=lambda item: item[0])
+    return entries
 
 
 def fmt_1d(name, arr):
@@ -113,22 +160,30 @@ def fmt_2d(name, mat):
     return "\n".join(lines)
 
 
+def fmt_trigrams(name, entries):
+    lines = [f"static const struct as_trigram {name}[{len(entries)}] = {{"]
+    for i in range(0, len(entries), 4):
+        chunk = entries[i:i + 4]
+        items = ", ".join(f"{{ {tid:5d}U, {re:3d}, {rr:3d} }}" for tid, re, rr in chunk)
+        lines.append(f"\t{items},")
+    lines.append("};")
+    return "\n".join(lines)
+
+
 def main():
-    en_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/train_corpora/en_50k.txt"
-    ru_path = sys.argv[2] if len(sys.argv) > 2 else "/tmp/train_corpora/ru_50k.txt"
+    en_path = sys.argv[1] if len(sys.argv) > 1 else "scripts/en_50k.txt"
+    ru_path = sys.argv[2] if len(sys.argv) > 2 else "scripts/ru_50k.txt"
+    top_k = int(sys.argv[3]) if len(sys.argv) > 3 else 1500
 
     en_words = load_words(en_path, EN_IDX)
     ru_words = load_words(ru_path, RU_IDX)
 
     en_train = en_words[0::2]
-    en_held = en_words[1::2]
     ru_train = ru_words[0::2]
-    ru_held = ru_words[1::2]
 
     en_s, en_e, en_bg = train_model(en_train, 26)
     ru_s, ru_e, ru_bg = train_model(ru_train, 33)
 
-    # Fold yo (32) from ye (5) when sparse in subtitle corpora
     ru_s[32] = max(-32, ru_s[5] - 2)
     ru_e[32] = max(-32, ru_e[5] - 2)
     for j in range(33):
@@ -136,30 +191,15 @@ def main():
         ru_bg[j][32] = max(-32, ru_bg[j][5] - 2)
     ru_bg[32][32] = -32
 
-    en_margins = []
-    for seq, _ in en_held[:5000]:
-        keys = [EN_TO_KEY[x] for x in seq]
-        ru_seq = [KEY_MAP[k][1] for k in keys]
-        en_sc = score_seq(seq, en_s, en_e, en_bg)
-        ru_sc = score_seq(ru_seq, ru_s, ru_e, ru_bg)
-        en_margins.append(en_sc - ru_sc)
+    tri_entries = train_trigrams(en_train, ru_train, top_k=top_k)
 
-    ru_margins = []
-    for seq, _ in ru_held[:5000]:
-        keys = [RU_TO_KEY[x] for x in seq]
-        en_seq = [KEY_MAP[k][0] for k in keys]
-        en_sc = score_seq(en_seq, en_s, en_e, en_bg)
-        ru_sc = score_seq(seq, ru_s, ru_e, ru_bg)
-        ru_margins.append(ru_sc - en_sc)
-
-    print(f"/* Held-out EN mean(en-ru): {sum(en_margins)/len(en_margins):.2f}, "
-          f"RU mean(ru-en): {sum(ru_margins)/len(ru_margins):.2f} */")
     print(fmt_1d("as_en_start", en_s))
     print(fmt_1d("as_en_end", en_e))
     print(fmt_2d("as_en_bigram", en_bg))
     print(fmt_1d("as_ru_start", ru_s))
     print(fmt_1d("as_ru_end", ru_e))
     print(fmt_2d("as_ru_bigram", ru_bg))
+    print(fmt_trigrams("as_trigrams", tri_entries))
 
 
 if __name__ == "__main__":

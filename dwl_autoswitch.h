@@ -72,8 +72,7 @@ autoswitch_init_excl(void)
 
 	if (!autoswitch_excl_paths(dir, sizeof(dir), path, sizeof(path)))
 		return;
-	fp = fopen(path, "rb");
-	if (!fp)
+	if (!(fp = fopen(path, "rb")))
 		return;
 	if (fseek(fp, 0, SEEK_END)) {
 		fclose(fp);
@@ -104,8 +103,7 @@ autoswitch_save_excl(void)
 	if (snprintf(tmp, sizeof(tmp), "%s/exclusions.bin.tmp", dir) >=
 	    (int)sizeof(tmp))
 		return;
-	fp = fopen(tmp, "wb");
-	if (!fp)
+	if (!(fp = fopen(tmp, "wb")))
 		return;
 	if (autoswitch.excl_len > 0 &&
 	    fwrite(autoswitch.excl, sizeof(uint32_t),
@@ -142,8 +140,7 @@ autoswitch_add_kb(struct wlr_keyboard *kb)
 		wl_list_init(&autoswitch_kbs);
 	if (!kb)
 		return;
-	entry = calloc(1, sizeof(*entry));
-	if (!entry)
+	if (!(entry = calloc(1, sizeof(*entry))))
 		return;
 	entry->kb = kb;
 	entry->destroy.notify = autoswitch_kb_destroy;
@@ -165,24 +162,24 @@ autoswitch_set_layout(struct wlr_keyboard *kb, uint32_t target_layout)
 			continue;
 		entry->kb->modifiers.group = target_layout;
 		xkb_state_update_mask(entry->kb->xkb_state,
-				entry->kb->modifiers.depressed,
-				entry->kb->modifiers.latched,
-				entry->kb->modifiers.locked,
-				0, 0, target_layout);
+		    entry->kb->modifiers.depressed,
+		    entry->kb->modifiers.latched,
+		    entry->kb->modifiers.locked,
+		    0, 0, target_layout);
 	}
 	kb->modifiers.group = target_layout;
 	xkb_state_update_mask(kb->xkb_state, kb->modifiers.depressed,
-			kb->modifiers.latched, kb->modifiers.locked,
-			0, 0, target_layout);
+	    kb->modifiers.latched, kb->modifiers.locked,
+	    0, 0, target_layout);
 	wlr_seat_set_keyboard(seat, kb);
 	wlr_seat_keyboard_notify_modifiers(seat, &kb->modifiers);
 }
 
 static void
-autoswitch_replay_keys(struct wlr_keyboard *kb, uint32_t time_msec,
-		const struct as_key *buf, size_t len, uint32_t shift_mask,
-		uint32_t base_depressed, uint32_t *cur_depressed,
-		struct wlr_keyboard_modifiers *mods)
+autoswitch_replay_keys(uint32_t time_msec,
+    const struct as_key *buf, size_t len, uint32_t shift_mask,
+    uint32_t base_depressed, uint32_t *cur_depressed,
+    struct wlr_keyboard_modifiers *mods)
 {
 	uint32_t want;
 	size_t i;
@@ -195,16 +192,16 @@ autoswitch_replay_keys(struct wlr_keyboard *kb, uint32_t time_msec,
 			wlr_seat_keyboard_notify_modifiers(seat, mods);
 		}
 		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
-				WL_KEYBOARD_KEY_STATE_PRESSED);
+		    WL_KEYBOARD_KEY_STATE_PRESSED);
 		wlr_seat_keyboard_notify_key(seat, time_msec, buf[i].keycode,
-				WL_KEYBOARD_KEY_STATE_RELEASED);
+		    WL_KEYBOARD_KEY_STATE_RELEASED);
 	}
 }
 
 static void
 autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
-		const struct as_key *buf1, size_t len1,
-		const struct as_key *buf2, size_t len2)
+    const struct as_key *buf1, size_t len1,
+    const struct as_key *buf2, size_t len2)
 {
 	struct wlr_keyboard_modifiers mods;
 	xkb_mod_index_t shift_idx;
@@ -229,55 +226,101 @@ autoswitch_replay(struct wlr_keyboard *kb, uint32_t time_msec, size_t bs_count,
 	}
 	for (i = 0; i < bs_count; i++) {
 		wlr_seat_keyboard_notify_key(seat, time_msec, KEY_BACKSPACE,
-				WL_KEYBOARD_KEY_STATE_PRESSED);
+		    WL_KEYBOARD_KEY_STATE_PRESSED);
 		wlr_seat_keyboard_notify_key(seat, time_msec, KEY_BACKSPACE,
-				WL_KEYBOARD_KEY_STATE_RELEASED);
+		    WL_KEYBOARD_KEY_STATE_RELEASED);
 	}
 	if (buf1 && len1 > 0)
-		autoswitch_replay_keys(kb, time_msec, buf1, len1, shift_mask,
-				base_depressed, &cur_depressed, &mods);
+		autoswitch_replay_keys(time_msec, buf1, len1, shift_mask,
+		    base_depressed, &cur_depressed, &mods);
 	if (buf2 && len2 > 0)
-		autoswitch_replay_keys(kb, time_msec, buf2, len2, shift_mask,
-				base_depressed, &cur_depressed, &mods);
+		autoswitch_replay_keys(time_msec, buf2, len2, shift_mask,
+		    base_depressed, &cur_depressed, &mods);
 	if (cur_depressed != kb->modifiers.depressed)
 		wlr_seat_keyboard_notify_modifiers(seat, &kb->modifiers);
 	autoswitch.replaying = 0;
 }
 
 static int
-autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event)
+autoswitch_is_tracked_key(uint32_t keycode)
 {
-	struct wlr_keyboard *kb = &group->wlr_group->keyboard;
+	return as_lookup_key(keycode) ||
+	    (keycode >= KEY_1 && keycode <= KEY_EQUAL) ||
+	    keycode == KEY_BACKSLASH || keycode == KEY_SLASH;
+}
+
+static int
+autoswitch_handle_boundary(KeyboardGroup *group, struct wlr_keyboard *kb,
+    struct wlr_keyboard_key_event *event)
+{
+	uint32_t eff_layout;
+
+	eff_layout = xkb_state_serialize_layout(kb->xkb_state,
+	    XKB_STATE_LAYOUT_EFFECTIVE);
+	if (eff_layout > 1) {
+		autoswitch_reset_all();
+		return 0;
+	}
+	if (!autoswitch_on_boundary(&autoswitch, event->keycode,
+	    (group->mods & WLR_MODIFIER_SHIFT) != 0, eff_layout))
+		return 0;
+	autoswitch_swallow_release = event->keycode;
+	autoswitch_set_layout(kb, eff_layout ^ 1);
+	autoswitch_replay(kb, event->time_msec, autoswitch.last_switch.len - 1,
+	    autoswitch.last_switch.keys, autoswitch.last_switch.len, NULL, 0);
+	return 1;
+}
+
+static void
+autoswitch_handle_char(KeyboardGroup *group, struct wlr_keyboard *kb,
+    uint32_t keycode)
+{
 	uint32_t eff_layout;
 	xkb_mod_index_t caps_idx;
 	uint8_t shifted;
 	uint8_t caps_locked;
 
+	eff_layout = xkb_state_serialize_layout(kb->xkb_state,
+	    XKB_STATE_LAYOUT_EFFECTIVE);
+	if (eff_layout > 1) {
+		autoswitch_reset_all();
+		return;
+	}
+	shifted = (group->mods & WLR_MODIFIER_SHIFT) != 0;
+	caps_idx = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CAPS);
+	caps_locked = (caps_idx != XKB_MOD_INVALID) &&
+	    ((kb->modifiers.locked & (1U << caps_idx)) != 0);
+	autoswitch_push_char(&autoswitch, keycode, shifted,
+	    shifted ^ caps_locked, eff_layout);
+}
+
+static int
+autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event)
+{
+	struct wlr_keyboard *kb;
+
 	if (locked || autoswitch.replaying)
 		return 0;
-
+	kb = &group->wlr_group->keyboard;
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED &&
-			autoswitch_swallow_release &&
-			event->keycode == autoswitch_swallow_release) {
+	    autoswitch_swallow_release &&
+	    event->keycode == autoswitch_swallow_release) {
 		autoswitch_swallow_release = 0;
 		return 1;
 	}
-
 	if (event->keycode == KEY_BACKSPACE &&
-			event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+	    event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (autoswitch_bs_msec && kb->repeat_info.delay > 0 &&
-				(event->time_msec - autoswitch_bs_msec) >=
-				(uint32_t)kb->repeat_info.delay) {
+		    (event->time_msec - autoswitch_bs_msec) >=
+		    (uint32_t)kb->repeat_info.delay)
 			autoswitch_reset_all();
-		}
 		autoswitch_bs_msec = 0;
 		return 0;
 	}
 	if (event->state != WL_KEYBOARD_KEY_STATE_PRESSED)
 		return 0;
-
-	if (group->mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT |
-			WLR_MODIFIER_LOGO)) {
+	if (group->mods &
+	    (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)) {
 		autoswitch_reset_all();
 		return 0;
 	}
@@ -286,45 +329,16 @@ autoswitch_handle_key(KeyboardGroup *group, struct wlr_keyboard_key_event *event
 		autoswitch_pop_backspace(&autoswitch);
 		return 0;
 	}
-	if (event->keycode == KEY_SPACE || event->keycode == KEY_ENTER) {
-		eff_layout = xkb_state_serialize_layout(kb->xkb_state,
-				XKB_STATE_LAYOUT_EFFECTIVE);
-		if (autoswitch_on_boundary(&autoswitch, event->keycode,
-				(group->mods & WLR_MODIFIER_SHIFT) != 0,
-				eff_layout)) {
-			autoswitch_swallow_release = event->keycode;
-			autoswitch_set_layout(kb, eff_layout ^ 1);
-			autoswitch_replay(kb, event->time_msec,
-					autoswitch.last_switch.len - 1,
-					autoswitch.last_switch.keys,
-					autoswitch.last_switch.len,
-					NULL, 0);
-			return 1;
-		}
-		return 0;
-	}
+	if (event->keycode == KEY_SPACE || event->keycode == KEY_ENTER)
+		return autoswitch_handle_boundary(group, kb, event);
 	if (event->keycode == KEY_LEFTSHIFT ||
-			event->keycode == KEY_RIGHTSHIFT ||
-			event->keycode == KEY_CAPSLOCK)
+	    event->keycode == KEY_RIGHTSHIFT ||
+	    event->keycode == KEY_CAPSLOCK)
 		return 0;
-
-	if (as_lookup_key(event->keycode) ||
-			(event->keycode >= KEY_1 &&
-			event->keycode <= KEY_EQUAL) ||
-			event->keycode == KEY_BACKSLASH ||
-			event->keycode == KEY_SLASH) {
-		eff_layout = xkb_state_serialize_layout(kb->xkb_state,
-				XKB_STATE_LAYOUT_EFFECTIVE);
-		shifted = (group->mods & WLR_MODIFIER_SHIFT) != 0;
-		caps_idx = xkb_keymap_mod_get_index(kb->keymap,
-				XKB_MOD_NAME_CAPS);
-		caps_locked = (caps_idx != XKB_MOD_INVALID) &&
-				((kb->modifiers.locked & (1U << caps_idx)) != 0);
-		autoswitch_push_char(&autoswitch, event->keycode,
-				shifted, shifted ^ caps_locked, eff_layout);
-	} else {
+	if (autoswitch_is_tracked_key(event->keycode))
+		autoswitch_handle_char(group, kb, event->keycode);
+	else
 		autoswitch_reset_all();
-	}
 	return 0;
 }
 
@@ -344,7 +358,9 @@ revertautoswitch(const Arg *arg)
 	if (!kb->xkb_state)
 		return;
 	eff_layout = xkb_state_serialize_layout(kb->xkb_state,
-			XKB_STATE_LAYOUT_EFFECTIVE);
+	    XKB_STATE_LAYOUT_EFFECTIVE);
+	if (eff_layout > 1)
+		return;
 	if (!autoswitch_f11(&autoswitch, eff_layout, &op))
 		return;
 	autoswitch_swallow_release = 0;
@@ -352,7 +368,7 @@ revertautoswitch(const Arg *arg)
 	now_msec = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 	autoswitch_set_layout(kb, op.target_layout);
 	autoswitch_replay(kb, now_msec, op.bs_count, op.keys, op.len,
-			op.tail, op.tail_len);
+	    op.tail, op.tail_len);
 	if (op.excl_changed)
 		autoswitch_save_excl();
 }
