@@ -795,18 +795,18 @@ test_real_world(void)
 	autoswitch_free(&s.as);
 
 	sim_init(&s, AS_LAYOUT_RU);
-	sim_type_keys(&s, "event ");
-	if (strcmp(s.buf, "умуте ") || s.layout != AS_LAYOUT_RU) {
+	sim_type_keys(&s, "herb ");
+	if (strcmp(s.buf, "руки ") || s.layout != AS_LAYOUT_RU) {
 		fprintf(stderr, "FAIL: FN setup got '%s'\n", s.buf);
 		exit(1);
 	}
 	sim_f11(&s);
-	if (strcmp(s.buf, "event ") || s.layout != AS_LAYOUT_US) {
+	if (strcmp(s.buf, "herb ") || s.layout != AS_LAYOUT_US) {
 		fprintf(stderr, "FAIL: FN F11 after reset got '%s'\n", s.buf);
 		exit(1);
 	}
 	sim_f11(&s);
-	if (strcmp(s.buf, "умуте ") || s.layout != AS_LAYOUT_RU ||
+	if (strcmp(s.buf, "руки ") || s.layout != AS_LAYOUT_RU ||
 	    !s.as.excl_len) {
 		fprintf(stderr, "FAIL: FN F11 undo got '%s'\n", s.buf);
 		exit(1);
@@ -814,9 +814,9 @@ test_real_world(void)
 	autoswitch_free(&s.as);
 
 	sim_init(&s, AS_LAYOUT_RU);
-	sim_type_keys(&s, "event");
+	sim_type_keys(&s, "herb");
 	sim_f11(&s);
-	if (strcmp(s.buf, "event") || s.layout != AS_LAYOUT_US) {
+	if (strcmp(s.buf, "herb") || s.layout != AS_LAYOUT_US) {
 		fprintf(stderr, "FAIL: mid-word FN F11 got '%s'\n", s.buf);
 		exit(1);
 	}
