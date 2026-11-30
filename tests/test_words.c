@@ -34,8 +34,7 @@ load_words(const char *path, char words[1000][64])
 }
 
 static void
-run_single(const char *label, char words[1000][64], int n, int is_ru,
-    uint32_t layout, int expected)
+run_single(const char *label, char words[1000][64], int n, int is_ru, uint32_t layout, int expected)
 {
 	struct as_key keys[AS_MAX_KEYS];
 	int i;
@@ -66,14 +65,11 @@ run_single(const char *label, char words[1000][64], int n, int is_ru,
 			}
 		}
 	}
-	printf("Total: %d/%d failed (%.1f%%); len>=3: %d/%d failed (%.1f%%)\n\n",
-	    fails, total, total ? 100.0 * fails / total : 0.0,
-	    fails_ge3, total_ge3, total_ge3 ? 100.0 * fails_ge3 / total_ge3 : 0.0);
+	printf("Total: %d/%d failed (%.1f%%); len>=3: %d/%d failed (%.1f%%)\n\n", fails, total, total ? 100.0 * fails / total : 0.0, fails_ge3, total_ge3, total_ge3 ? 100.0 * fails_ge3 / total_ge3 : 0.0);
 }
 
 static void
-run_pairs(const char *label, char words[1000][64], int n, int is_ru,
-    uint32_t layout, int expected)
+run_pairs(const char *label, char words[1000][64], int n, int is_ru, uint32_t layout, int expected)
 {
 	struct as_key keys[AS_MAX_KEYS];
 	int i;
@@ -106,8 +102,7 @@ run_pairs(const char *label, char words[1000][64], int n, int is_ru,
 			}
 		}
 	}
-	printf("Total: %d/%d failed (%.1f%%)\n\n",
-	    fails, total, total ? 100.0 * fails / total : 0.0);
+	printf("Total: %d/%d failed (%.1f%%)\n\n", fails, total, total ? 100.0 * fails / total : 0.0);
 }
 
 static char en[1000][64];

@@ -135,8 +135,7 @@ encode_slang(const char *w, int is_ru, struct as_key *out)
 
 	while (w[i] && n < AS_MAX_KEYS) {
 		if (is_ru) {
-			kc = ru_key_from_utf8((const unsigned char *)w + i, &adv,
-			    &sh);
+			kc = ru_key_from_utf8((const unsigned char *)w + i, &adv, &sh);
 			i += adv;
 		} else {
 			kc = en_key_from_ascii((unsigned char)w[i], &sh);
@@ -153,6 +152,52 @@ encode_slang(const char *w, int is_ru, struct as_key *out)
 	return n;
 }
 
+struct zipf_stats {
+	double tot_w;
+	double tot_w2;
+	double tot_w3;
+	double fp_w;
+	double fn_w;
+	double fn_w2;
+	double fn_w3;
+	int tot_n;
+	int fp_n;
+	int fn_n;
+};
+
+static void
+zipf_eval_word(struct zipf_stats *st, const char *word, double wt, int is_ru)
+{
+	struct as_key keys[AS_MAX_KEYS];
+	size_t len;
+	uint32_t same_l;
+	uint32_t opp_l;
+
+	len = encode_word(word, is_ru, keys);
+	if (!len)
+		return;
+	same_l = is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US;
+	opp_l = is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU;
+	st->tot_n++;
+	st->tot_w += wt;
+	if (len >= 2)
+		st->tot_w2 += wt;
+	if (len >= 3)
+		st->tot_w3 += wt;
+	if (autoswitch_should_flip(keys, len, same_l)) {
+		st->fp_n++;
+		st->fp_w += wt;
+	}
+	if (!autoswitch_should_flip(keys, len, opp_l)) {
+		st->fn_n++;
+		st->fn_w += wt;
+		if (len >= 2)
+			st->fn_w2 += wt;
+		if (len >= 3)
+			st->fn_w3 += wt;
+	}
+}
+
 static void
 bench_zipf(const char *path, int is_ru)
 {
@@ -160,58 +205,113 @@ bench_zipf(const char *path, int is_ru)
 	char buf[128];
 	char word[64];
 	double wt;
-	double tot_w = 0.0;
-	double tot_w2 = 0.0;
-	double tot_w3 = 0.0;
-	double fp_w = 0.0;
-	double fn_w = 0.0;
-	double fn_w2 = 0.0;
-	double fn_w3 = 0.0;
-	int tot_n = 0;
-	int fp_n = 0;
-	int fn_n = 0;
-	struct as_key keys[AS_MAX_KEYS];
-	size_t len;
-	uint32_t same_l = is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US;
-	uint32_t opp_l = is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU;
+	struct zipf_stats st;
 
 	fp = fopen(path, "r");
 	if (!fp) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}
+	memset(&st, 0, sizeof(st));
 	while (fgets(buf, sizeof(buf), fp)) {
 		if (sscanf(buf, "%63s %lf", word, &wt) != 2)
 			continue;
-		len = encode_word(word, is_ru, keys);
-		if (!len)
-			continue;
-		tot_n++;
-		tot_w += wt;
-		if (len >= 2)
-			tot_w2 += wt;
-		if (len >= 3)
-			tot_w3 += wt;
-		if (autoswitch_should_flip(keys, len, same_l)) {
-			fp_n++;
-			fp_w += wt;
-		}
-		if (!autoswitch_should_flip(keys, len, opp_l)) {
-			fn_n++;
-			fn_w += wt;
-			if (len >= 2)
-				fn_w2 += wt;
-			if (len >= 3)
-				fn_w3 += wt;
-		}
+		zipf_eval_word(&st, word, wt, is_ru);
 	}
 	fclose(fp);
-	printf("  %s (n=%d): FP=%.2f%% (%d/%d) [Zipf %.2f%%], "
-	    "FN=%.2f%% [Zipf all=%.2f%%, len>=2=%.2f%%, len>=3=%.2f%%]\n",
-	    is_ru ? "RU" : "EN", tot_n,
-	    100.0 * fp_n / tot_n, fp_n, tot_n, 100.0 * fp_w / tot_w,
-	    100.0 * fn_n / tot_n, 100.0 * fn_w / tot_w,
-	    100.0 * fn_w2 / tot_w2, 100.0 * fn_w3 / tot_w3);
+	printf("  %s (n=%d): FP=%.2f%% (%d/%d) [Zipf %.2f%%], FN=%.2f%% [Zipf all=%.2f%%, len>=2=%.2f%%, len>=3=%.2f%%]\n", is_ru ? "RU" : "EN", st.tot_n, 100.0 * st.fp_n / st.tot_n, st.fp_n, st.tot_n, 100.0 * st.fp_w / st.tot_w, 100.0 * st.fn_n / st.tot_n, 100.0 * st.fn_w / st.tot_w, 100.0 * st.fn_w2 / st.tot_w2, 100.0 * st.fn_w3 / st.tot_w3);
+}
+
+struct sent_stats {
+	int total;
+	int right_fp;
+	int w1;
+	int w2;
+	int w3p;
+	int unrec;
+	int post_fp;
+	int sent_words;
+	int sent_ok;
+};
+
+struct sent_pass {
+	struct autoswitch_state as;
+	uint32_t cur_l;
+	uint32_t true_l;
+	size_t cur_wk;
+	int word_idx;
+	int rec_at;
+	int pass;
+	int prev_ok;
+};
+
+static void
+sent_on_boundary(struct sent_stats *st, struct sent_pass *p, uint32_t kc, uint8_t sh)
+{
+	p->word_idx++;
+	if (autoswitch_on_boundary(&p->as, kc, sh, p->cur_l)) {
+		p->cur_l ^= 1;
+		if (!p->pass)
+			st->right_fp++;
+		else if (!p->rec_at)
+			p->rec_at = p->word_idx;
+		else
+			st->post_fp++;
+		if (p->pass && p->as.last_switch.len > p->cur_wk + 1)
+			st->sent_ok += p->prev_ok ? -1 : 1;
+	}
+	if (p->pass) {
+		st->sent_words++;
+		p->prev_ok = (p->cur_l == p->true_l);
+		if (p->prev_ok)
+			st->sent_ok++;
+	}
+	p->cur_wk = 0;
+}
+
+static void
+sent_run_pass(struct sent_stats *st, const char *line, size_t llen, int is_ru, int pass)
+{
+	struct sent_pass p;
+	size_t i = 0;
+	size_t adv;
+	uint32_t kc;
+	uint8_t sh;
+
+	memset(&p, 0, sizeof(p));
+	p.true_l = is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US;
+	p.cur_l = !pass ? p.true_l : (p.true_l ^ 1);
+	p.pass = pass;
+	p.prev_ok = 1;
+	while (i < llen) {
+		if (is_ru) {
+			kc = ru_key_from_utf8((const unsigned char *)line + i, &adv, &sh);
+			i += adv;
+		} else {
+			kc = en_key_from_ascii((unsigned char)line[i], &sh);
+			i++;
+		}
+		if (!kc)
+			continue;
+		if (kc == KEY_SPACE) {
+			sent_on_boundary(st, &p, kc, sh);
+		} else {
+			autoswitch_push_char(&p.as, kc, sh, sh, p.cur_l);
+			p.cur_wk++;
+		}
+	}
+	if (p.cur_wk > 0)
+		sent_on_boundary(st, &p, KEY_ENTER, 0);
+	if (pass) {
+		if (!p.rec_at)
+			st->unrec++;
+		else if (p.rec_at == 1)
+			st->w1++;
+		else if (p.rec_at == 2)
+			st->w2++;
+		else
+			st->w3p++;
+	}
 }
 
 static void
@@ -219,141 +319,28 @@ bench_sentences(const char *path, int is_ru)
 {
 	FILE *fp;
 	char line[256];
-	int total = 0;
-	int right_fp = 0;
-	int w1 = 0;
-	int w2 = 0;
-	int w3p = 0;
-	int unrec = 0;
-	int post_fp = 0;
-	int sent_words = 0;
-	int sent_ok = 0;
-	size_t i;
-	size_t adv;
-	uint32_t kc;
-	uint8_t sh;
-	uint32_t true_l = is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US;
-	uint32_t wrong_l = is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU;
-	struct autoswitch_state as;
+	struct sent_stats st;
 	size_t llen;
-	size_t cur_wk;
-	int word_idx;
-	int rec_at;
-	int flipped;
 	int pass;
-	int prev_ok;
-	uint32_t cur_l;
 
 	fp = fopen(path, "r");
 	if (!fp) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}
+	memset(&st, 0, sizeof(st));
 	while (fgets(line, sizeof(line), fp)) {
 		llen = strlen(line);
-		while (llen > 0 && (line[llen - 1] == '\n' ||
-		    line[llen - 1] == '\r'))
+		while (llen > 0 && (line[llen - 1] == '\n' || line[llen - 1] == '\r'))
 			line[--llen] = '\0';
 		if (!llen)
 			continue;
-		total++;
-		for (pass = 0; pass < 2; pass++) {
-			memset(&as, 0, sizeof(as));
-			cur_l = !pass ? true_l : wrong_l;
-			word_idx = 0;
-			rec_at = 0;
-			cur_wk = 0;
-			prev_ok = 1;
-			i = 0;
-			while (i < llen) {
-				if (is_ru) {
-					kc = ru_key_from_utf8(
-					    (const unsigned char *)line + i,
-					    &adv, &sh);
-					i += adv;
-				} else {
-					kc = en_key_from_ascii(
-					    (unsigned char)line[i], &sh);
-					i++;
-				}
-				if (!kc)
-					continue;
-				if (kc == KEY_SPACE) {
-					word_idx++;
-					flipped = autoswitch_on_boundary(&as,
-					    kc, sh, cur_l);
-					if (flipped) {
-						cur_l ^= 1;
-						if (!pass)
-							right_fp++;
-						else if (!rec_at)
-							rec_at = word_idx;
-						else
-							post_fp++;
-						if (pass && as.last_switch.len >
-						    cur_wk + 1) {
-							sent_ok += prev_ok ?
-							    -1 : 1;
-						}
-					}
-					if (pass) {
-						sent_words++;
-						prev_ok = (cur_l == true_l);
-						if (prev_ok)
-							sent_ok++;
-					}
-					cur_wk = 0;
-				} else {
-					autoswitch_push_char(&as, kc, sh, sh,
-					    cur_l);
-					cur_wk++;
-				}
-			}
-			if (cur_wk > 0) {
-				word_idx++;
-				flipped = autoswitch_on_boundary(&as,
-				    KEY_ENTER, 0, cur_l);
-				if (flipped) {
-					cur_l ^= 1;
-					if (!pass)
-						right_fp++;
-					else if (!rec_at)
-						rec_at = word_idx;
-					else
-						post_fp++;
-					if (pass && as.last_switch.len >
-					    cur_wk + 1) {
-						sent_ok += prev_ok ? -1 : 1;
-					}
-				}
-				if (pass) {
-					sent_words++;
-					if (cur_l == true_l)
-						sent_ok++;
-				}
-			}
-			if (pass) {
-				if (!rec_at)
-					unrec++;
-				else if (rec_at == 1)
-					w1++;
-				else if (rec_at == 2)
-					w2++;
-				else
-					w3p++;
-			}
-		}
+		st.total++;
+		for (pass = 0; pass < 2; pass++)
+			sent_run_pass(&st, line, llen, is_ru, pass);
 	}
 	fclose(fp);
-	printf("  %s sentences (%d): right-layout FPs=%d; "
-	    "wrong-start: w1=%d%%, w2=%d%%, w3+=%d%%, unrec=%d%%; "
-	    "post-rec FPs=%d, words ok=%.1f%%\n",
-	    is_ru ? "RU" : "EN", total, right_fp,
-	    (int)(100.0 * w1 / total + 0.5),
-	    (int)(100.0 * w2 / total + 0.5),
-	    (int)(100.0 * w3p / total + 0.5),
-	    (int)(100.0 * unrec / total + 0.5),
-	    post_fp, 100.0 * sent_ok / sent_words);
+	printf("  %s sentences (%d): right-layout FPs=%d; wrong-start: w1=%d%%, w2=%d%%, w3+=%d%%, unrec=%d%%; post-rec FPs=%d, words ok=%.1f%%\n", is_ru ? "RU" : "EN", st.total, st.right_fp, (int)(100.0 * st.w1 / st.total + 0.5), (int)(100.0 * st.w2 / st.total + 0.5), (int)(100.0 * st.w3p / st.total + 0.5), (int)(100.0 * st.unrec / st.total + 0.5), st.post_fp, 100.0 * st.sent_ok / st.sent_words);
 }
 
 static int
@@ -368,8 +355,7 @@ sim_line_flips(const char *phrase, int is_ru, uint32_t layout)
 	memset(&as, 0, sizeof(as));
 	while (phrase[i]) {
 		if (is_ru) {
-			kc = ru_key_from_utf8(
-			    (const unsigned char *)phrase + i, &adv, &sh);
+			kc = ru_key_from_utf8((const unsigned char *)phrase + i, &adv, &sh);
 			i += adv;
 		} else {
 			kc = en_key_from_ascii((unsigned char)phrase[i], &sh);
@@ -387,63 +373,62 @@ sim_line_flips(const char *phrase, int is_ru, uint32_t layout)
 	return autoswitch_on_boundary(&as, KEY_ENTER, 0, layout);
 }
 
+struct slang_stats {
+	int tot;
+	int fp_cnt;
+	int fn_tot;
+	int fn_cnt;
+};
+
+static void
+slang_eval_line(struct slang_stats *st, const char *tok, int is_ru)
+{
+	struct as_key keys[AS_MAX_KEYS];
+	size_t klen;
+	int got;
+
+	got = sim_line_flips(tok, is_ru, is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US);
+	if (got < 0)
+		return;
+	st->tot++;
+	if (got) {
+		st->fp_cnt++;
+		printf("    slang FP: '%s' (%s)\n", tok, is_ru ? "RU" : "EN");
+	}
+	if (!strchr(tok, ' ') && strlen(tok) >= 3) {
+		klen = encode_slang(tok, is_ru, keys);
+		if (klen >= 3) {
+			st->fn_tot++;
+			if (!autoswitch_should_flip(keys, klen, is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU))
+				st->fn_cnt++;
+		}
+	}
+}
+
 static void
 bench_slang(const char *path)
 {
 	FILE *fp;
 	char line[128];
-	const char *tok;
+	struct slang_stats st;
 	size_t llen;
-	int is_ru;
-	int tot = 0;
-	int fp_cnt = 0;
-	int fn_tot = 0;
-	int fn_cnt = 0;
-	struct as_key keys[AS_MAX_KEYS];
-	size_t klen;
-	int got;
 
 	fp = fopen(path, "r");
 	if (!fp) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}
+	memset(&st, 0, sizeof(st));
 	while (fgets(line, sizeof(line), fp)) {
 		llen = strlen(line);
-		while (llen > 0 && (line[llen - 1] == '\n' ||
-		    line[llen - 1] == '\r'))
+		while (llen > 0 && (line[llen - 1] == '\n' || line[llen - 1] == '\r'))
 			line[--llen] = '\0';
-		if (llen < 3 || (line[0] != 'E' && line[0] != 'R') ||
-		    line[1] != ' ')
+		if (llen < 3 || (line[0] != 'E' && line[0] != 'R') || line[1] != ' ')
 			continue;
-		is_ru = (line[0] == 'R');
-		tok = line + 2;
-		got = sim_line_flips(tok, is_ru,
-		    is_ru ? AS_LAYOUT_RU : AS_LAYOUT_US);
-		if (got < 0)
-			continue;
-		tot++;
-		if (got) {
-			fp_cnt++;
-			printf("    slang FP: '%s' (%s)\n", tok,
-			    is_ru ? "RU" : "EN");
-		}
-		if (!strchr(tok, ' ') && strlen(tok) >= 3) {
-			klen = encode_slang(tok, is_ru, keys);
-
-			if (klen >= 3) {
-				fn_tot++;
-				if (!autoswitch_should_flip(keys, klen,
-				    is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU))
-					fn_cnt++;
-			}
-		}
+		slang_eval_line(&st, line + 2, line[0] == 'R');
 	}
 	fclose(fp);
-	printf("  Slang & CLI (%d entries): FP=%d/%d (%.1f%%); "
-	    "len>=3 wrong-layout FN=%d/%d (%.1f%%)\n",
-	    tot, fp_cnt, tot, 100.0 * fp_cnt / tot,
-	    fn_cnt, fn_tot, 100.0 * fn_cnt / fn_tot);
+	printf("  Slang & CLI (%d entries): FP=%d/%d (%.1f%%); len>=3 wrong-layout FN=%d/%d (%.1f%%)\n", st.tot, st.fp_cnt, st.tot, 100.0 * st.fp_cnt / st.tot, st.fn_cnt, st.fn_tot, 100.0 * st.fn_cnt / st.fn_tot);
 }
 
 int
