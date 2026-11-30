@@ -113,71 +113,6 @@ def fmt_2d(name, mat):
     return "\n".join(lines)
 
 
-KEY_CODES = {
-    "q": 16, "w": 17, "e": 18, "r": 19, "t": 20, "y": 21, "u": 22, "i": 23,
-    "o": 24, "p": 25, "[": 26, "]": 27, "a": 30, "s": 31, "d": 32, "f": 33,
-    "g": 34, "h": 35, "j": 36, "k": 37, "l": 38, ";": 39, "'": 40, "`": 41,
-    "z": 44, "x": 45, "c": 46, "v": 47, "b": 48, "n": 49, "m": 50, ",": 51,
-    ".": 52,
-}
-
-
-def train_trigrams(en_words, ru_words, top_k=1024, tbl_size=2048, scale=2.0):
-    from collections import defaultdict
-    en_cnt = defaultdict(float)
-    ru_cnt = defaultdict(float)
-    tot_en = 0.0
-    tot_ru = 0.0
-
-    for seq, w in en_words:
-        if len(seq) < 3:
-            continue
-        kcs = [KEY_CODES[EN_TO_KEY[x]] for x in seq]
-        for a, b, c in zip(kcs, kcs[1:], kcs[2:]):
-            en_cnt[(a, b, c)] += w
-            tot_en += w
-
-    for seq, w in ru_words:
-        if len(seq) < 3:
-            continue
-        kcs = [KEY_CODES[RU_TO_KEY[x]] for x in seq]
-        for a, b, c in zip(kcs, kcs[1:], kcs[2:]):
-            ru_cnt[(a, b, c)] += w
-            tot_ru += w
-
-    all_keys = set(en_cnt) | set(ru_cnt)
-    n_keys = len(all_keys)
-    scored = []
-    for k in all_keys:
-        ce = en_cnt.get(k, 0.0)
-        cr = ru_cnt.get(k, 0.0)
-        pe = (ce + 1.0) / (tot_en + n_keys)
-        pr = (cr + 1.0) / (tot_ru + n_keys)
-        llr = max(-12, min(12, int(round(scale * math.log2(pe / pr)))))
-        if llr != 0:
-            scored.append(((ce + cr) * abs(llr), k, llr))
-
-    scored.sort(reverse=True)
-    tbl = [0] * tbl_size
-    for _, (k1, k2, k3), llr in scored[:top_k]:
-        key18 = ((k1 & 0x3F) << 12) | ((k2 & 0x3F) << 6) | (k3 & 0x3F)
-        slot = (key18 << 8) | (llr & 0xFF)
-        idx = ((key18 * 2654435761) >> 21) & (tbl_size - 1)
-        while tbl[idx] != 0:
-            idx = (idx + 1) & (tbl_size - 1)
-        tbl[idx] = slot
-    return tbl
-
-
-def fmt_trigrams(tbl):
-    lines = [f"static const uint32_t as_trigram[{len(tbl)}] = {{"]
-    for i in range(0, len(tbl), 8):
-        chunk = ", ".join(f"0x{x:08x}U" for x in tbl[i:i + 8])
-        lines.append(f"\t{chunk},")
-    lines.append("};")
-    return "\n".join(lines)
-
-
 def main():
     en_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/train_corpora/en_50k.txt"
     ru_path = sys.argv[2] if len(sys.argv) > 2 else "/tmp/train_corpora/ru_50k.txt"
@@ -225,8 +160,6 @@ def main():
     print(fmt_1d("as_ru_start", ru_s))
     print(fmt_1d("as_ru_end", ru_e))
     print(fmt_2d("as_ru_bigram", ru_bg))
-    tri_tbl = train_trigrams(en_train, ru_train)
-    print(fmt_trigrams(tri_tbl))
 
 
 if __name__ == "__main__":
