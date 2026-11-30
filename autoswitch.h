@@ -1271,7 +1271,9 @@ autoswitch_excl_add(struct autoswitch_state *as, uint32_t h)
 		cap = as->excl_cap ? as->excl_cap * 2 : 64;
 		if (cap < as->excl_cap)
 			return 0;
-		if (!(next = reallocarray(as->excl, cap, sizeof(*next))))
+		if (cap > (size_t)-1 / sizeof(*next))
+			return 0;
+		if (!(next = realloc(as->excl, cap * sizeof(*next))))
 			return 0;
 		as->excl = next;
 		as->excl_cap = cap;
