@@ -116,6 +116,9 @@ static struct wlr_seat *seat;
 static KeyboardGroup *kb_group;
 static int locked;
 static int replay_key_events;
+static uint32_t seat_depressed;
+static uint32_t seat_latched;
+static int replay_bad_mods;
 
 static void
 wl_list_init(struct wl_list *list)
@@ -188,7 +191,8 @@ static void
 wlr_seat_keyboard_notify_modifiers(struct wlr_seat *s, struct wlr_keyboard_modifiers *mods)
 {
 	(void)s;
-	(void)mods;
+	seat_depressed = mods->depressed;
+	seat_latched = mods->latched;
 }
 
 static void
@@ -198,6 +202,8 @@ wlr_seat_keyboard_notify_key(struct wlr_seat *s, uint32_t time_msec, uint32_t ke
 	(void)time_msec;
 	(void)key;
 	(void)state;
+	if ((seat_depressed & ~1U) != 0 || seat_latched != 0)
+		replay_bad_mods++;
 	replay_key_events++;
 }
 
@@ -414,9 +420,55 @@ test_dwl_hooks(const char *base)
 	expect_int("hook flipped to ru", (int)xstate.group, AS_LAYOUT_RU);
 	expect_int("hook replayed keys", replay_key_events > 0, 1);
 
+	wgroup.keyboard.modifiers.depressed = WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT;
+	wgroup.keyboard.modifiers.latched = WLR_MODIFIER_LOGO;
+	seat_depressed = wgroup.keyboard.modifiers.depressed;
+	seat_latched = wgroup.keyboard.modifiers.latched;
+	replay_bad_mods = 0;
 	revertautoswitch(&arg);
 	expect_int("revert restored us", (int)xstate.group, AS_LAYOUT_US);
 	expect_size("revert saved excl", autoswitch.excl_len, 1);
+	expect_int("replay cleared non-shift mods", replay_bad_mods, 0);
+	expect_int("replay restored depressed mods", (int)seat_depressed, (int)(WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT));
+	expect_int("replay restored latched mods", (int)seat_latched, (int)WLR_MODIFIER_LOGO);
+	wgroup.keyboard.modifiers.depressed = 0;
+	wgroup.keyboard.modifiers.latched = 0;
+
+	/* BackSpace held past repeat delay at time 0 with rollover to next key */
+	autoswitch_reset_all();
+	send_key(&grp, KEY_G, 0);
+	send_key(&grp, KEY_H, 0);
+	{
+		struct wlr_keyboard_key_event ev;
+
+		ev.time_msec = 0;
+		ev.keycode = KEY_BACKSPACE;
+		ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+		autoswitch_handle_key(&grp, &ev);
+		ev.time_msec = 300;
+		ev.keycode = KEY_B;
+		ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+		autoswitch_handle_key(&grp, &ev);
+		expect_size("bs repeat rollover reset buffer", autoswitch.len, 1);
+		ev.time_msec = 310;
+		ev.keycode = KEY_BACKSPACE;
+		ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
+		autoswitch_handle_key(&grp, &ev);
+		expect_size("bs release after reset keeps new key", autoswitch.len, 1);
+	}
+
+	/* Null keymap, null xkb_state, and locked guards */
+	wgroup.keyboard.keymap = NULL;
+	send_key(&grp, KEY_A, 400);
+	revertautoswitch(&arg);
+	wgroup.keyboard.keymap = &keymap;
+	wgroup.keyboard.xkb_state = NULL;
+	send_key(&grp, KEY_A, 420);
+	revertautoswitch(&arg);
+	wgroup.keyboard.xkb_state = &xstate;
+	locked = 1;
+	revertautoswitch(&arg);
+	locked = 0;
 
 	destroy_l = (struct wl_listener *)wgroup.keyboard.base.events.destroy.listener_list.next;
 	destroy_l->notify(destroy_l, NULL);

@@ -223,7 +223,22 @@ test_detector_punct_and_words(void)
 		{ "kexit", AS_LAYOUT_RU, 0 }, { "kexitt", AS_LAYOUT_RU, 0 }, { "blen", AS_LAYOUT_RU, 0 },
 		{ "inere", AS_LAYOUT_RU, 0 }, { "xkb", AS_LAYOUT_US, 0 }, { "brb", AS_LAYOUT_US, 0 },
 		{ "-O2", AS_LAYOUT_US, 0 }, { "-rf", AS_LAYOUT_US, 0 }, { "xnj-nj", AS_LAYOUT_US, 1 },
-		{ "Djj,ot-nj?", AS_LAYOUT_US, 1 }, { "@Njv?", AS_LAYOUT_US, 1 }
+		{ "Djj,ot-nj?", AS_LAYOUT_US, 1 }, { "@Njv?", AS_LAYOUT_US, 1 },
+		{ "return;", AS_LAYOUT_US, 0 }, { "continue;", AS_LAYOUT_US, 0 }, { "void;", AS_LAYOUT_US, 0 },
+		{ "config.h", AS_LAYOUT_US, 0 }, { "dwl.c", AS_LAYOUT_US, 0 }, { ".gitignore", AS_LAYOUT_US, 0 },
+		{ "google.com", AS_LAYOUT_US, 0 }, { "github.com", AS_LAYOUT_US, 0 }, { "foo,bar", AS_LAYOUT_US, 0 },
+		{ "a[i]", AS_LAYOUT_US, 0 }, { "arr[i]", AS_LAYOUT_US, 0 }, { "[data]", AS_LAYOUT_US, 0 },
+		{ "'hello'", AS_LAYOUT_US, 0 }, { "`code`", AS_LAYOUT_US, 0 }, { "e.g.", AS_LAYOUT_US, 0 },
+		{ "don't!", AS_LAYOUT_US, 0 }, { "don't?", AS_LAYOUT_US, 0 }, { "don't.", AS_LAYOUT_US, 0 },
+		{ "can't!", AS_LAYOUT_US, 0 }, { "won't?", AS_LAYOUT_US, 0 }, { "I'll.", AS_LAYOUT_US, 0 },
+		{ "we're!", AS_LAYOUT_US, 0 }, { "you've.", AS_LAYOUT_US, 0 }, { "(word.)", AS_LAYOUT_US, 0 },
+		{ "(good.)", AS_LAYOUT_US, 0 }, { "(text,)", AS_LAYOUT_US, 0 }, { "\"word,\"", AS_LAYOUT_US, 0 },
+		{ "\"good.\"", AS_LAYOUT_US, 0 }, { "don't!", AS_LAYOUT_RU, 1 }, { "don't.", AS_LAYOUT_RU, 1 },
+		{ "can't!", AS_LAYOUT_RU, 1 }, { "fine.", AS_LAYOUT_RU, 1 }, { "hey,", AS_LAYOUT_RU, 1 },
+		{ "yes.", AS_LAYOUT_RU, 1 }, { "time.", AS_LAYOUT_RU, 1 }, { "c]tpl", AS_LAYOUT_US, 1 },
+		{ "j,]trn", AS_LAYOUT_US, 1 }, { "e;", AS_LAYOUT_US, 1 }, { "'[", AS_LAYOUT_US, 1 },
+		{ "b[", AS_LAYOUT_US, 1 }, { "t`", AS_LAYOUT_US, 1 }, { ",sk", AS_LAYOUT_US, 1 },
+		{ "'rptvgkzh", AS_LAYOUT_US, 1 }
 	};
 
 	check_cases(items, sizeof(items) / sizeof(items[0]));
@@ -331,6 +346,10 @@ test_sm_two_word(void)
 	type_word(&as, "world", AS_LAYOUT_US);
 	if (autoswitch_on_boundary(&as, KEY_SPACE, 0, AS_LAYOUT_US)) {
 		fprintf(stderr, "FAIL: 'gh world' should not flip valid 'world'\n");
+		exit(1);
+	}
+	if (as.len || as.last_word_len != 6) {
+		fprintf(stderr, "FAIL: valid second word 'world' should reset buffer and save only 'world '\n");
 		exit(1);
 	}
 	autoswitch_free(&as);
@@ -848,6 +867,38 @@ test_excl_two_word_bypass(void)
 	sim_type_keys(&s, "no pdf z ");
 	if (strcmp(s.buf, "pdf pdf z no pdf z ") || s.layout != AS_LAYOUT_US || s.switches != 1) {
 		fprintf(stderr, "FAIL: excluded 'pdf' after 'no' bypassed: '%s' sw=%d\n", s.buf, s.switches);
+		exit(1);
+	}
+	autoswitch_reset(&s.as);
+	sim_type_keys(&s, "cd pdf ");
+	if (strcmp(s.buf, "pdf pdf z no pdf z cd pdf ") || s.layout != AS_LAYOUT_US || s.switches != 1) {
+		fprintf(stderr, "FAIL: excluded 'pdf' after 'cd' bypassed: '%s' sw=%d\n", s.buf, s.switches);
+		exit(1);
+	}
+	autoswitch_reset(&s.as);
+	sim_type_keys(&s, "z pdf ");
+	if (strcmp(s.buf, "pdf pdf z no pdf z cd pdf z pdf ") || s.layout != AS_LAYOUT_US || s.switches != 1) {
+		fprintf(stderr, "FAIL: excluded 'pdf' after 'z' bypassed: '%s' sw=%d\n", s.buf, s.switches);
+		exit(1);
+	}
+	autoswitch_reset(&s.as);
+	sim_type_keys(&s, "\"pdf\" ");
+	if (strcmp(s.buf, "pdf pdf z no pdf z cd pdf z pdf \"pdf\" ") || s.layout != AS_LAYOUT_US || s.switches != 1) {
+		fprintf(stderr, "FAIL: excluded 'pdf' in double quotes bypassed: '%s' sw=%d\n", s.buf, s.switches);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "\"nj ");
+	if (strcmp(s.buf, "Это ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: '\"nj' setup failed: '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	sim_type_keys(&s, "nj ");
+	if (strcmp(s.buf, "\"nj то ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: excluding '\"nj' should not exclude 'nj': '%s'\n", s.buf);
 		exit(1);
 	}
 	autoswitch_free(&s.as);

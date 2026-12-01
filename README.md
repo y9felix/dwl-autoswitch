@@ -6,19 +6,19 @@ Detects mistyped layout within 1–2 words on word boundaries (`Space` or `Enter
 
 ## Features
 
-- **Zero external dependencies:** Pure C99 header (`autoswitch.h`) using static lookup tables and `1.7 KB` EN/RU bigram matrices; zero heap allocations.
-- **Word-boundary detection:** Evaluates 1–2 word buffers on `Space`/`Enter` using impossible-cluster checks and EN/RU bigram log-likelihood scoring.
-- **CLI & code safe:** Ignores tokens with digits or code symbols (`_`, `-`, `/`, `=`, `+`, `*`, `$`, `\`) and single-word tokens `<= 2` chars without layout-impossible characters.
-- **Focus & edit aware:** Resets cleanly on `focusclient()`, pointer clicks, modifier shortcuts, and navigation keys; handles `BackSpace` edits mid-word.
-- **`F11` revert:** `revertautoswitch` restores the original layout and keystrokes if an auto-switch misfires.
+- **Zero external dependencies:** Pure C99 header (`autoswitch.h`) with static lookup tables, `1.7 KB` EN/RU bigram matrices, and a `6 KB` trigram residual table. Heap allocation is used only for the user exclusion list and keyboard listeners.
+- **Word-boundary detection:** Evaluates 1-2 word buffers on `Space` and `Enter` using impossible-cluster checks, EN/RU bigram scoring, and trigram residuals.
+- **CLI and code safe:** Ignores tokens with digits or code symbols (`_`, `-`, `/`, `=`, `+`, `*`, `$`, `\`), skips short all-caps and camelCase identifiers, and avoids flipping English code, domains, filenames, brackets, and punctuated contractions.
+- **Focus and edit aware:** Resets cleanly on `focusclient()`, pointer clicks, modifier shortcuts, and navigation keys; handles `BackSpace` edits mid-word.
+- **`F11` revert and manual flip:** `revertautoswitch` reverts an auto-switch misfire and persists the token to `$XDG_DATA_HOME/dwl-autoswitch/exclusions.bin` (falling back to `~/.local/share/dwl-autoswitch/exclusions.bin`), or converts the last missed word when no auto-switch is pending.
 
 ## Files
 
-- `autoswitch.h`: Pure C99 keycode mapping, EN/RU detector, 2-word buffer, and revert state machine.
-- `dwl_autoswitch.h`: `wlroots`/XKB keyboard group and keycode replay integration for `dwl`.
+- `autoswitch.h`: Pure C99 keycode mapping, EN/RU detector, 2-word buffer, exclusion table, and revert state machine.
+- `dwl_autoswitch.h`: `wlroots`/XKB keyboard group, exclusion persistence, and keycode replay integration for `dwl`.
 - `dwl-autoswitch.patch`: Minimal patch wiring `dwl_autoswitch.h` into `dwl.c` and `Makefile`.
-- `tests/test_autoswitch.c`: Standalone unit tests for the detector and state machine.
-- `tests/test_words.c`, `tests/test_sentences.c`: 1,000-word and scrambled EN/RU sentence benchmarks.
+- `tests/test_autoswitch.c`, `tests/test_persistence.c`: Unit, state-machine, OOM, persistence, and `dwl` hook tests.
+- `tests/test_words.c`, `tests/test_sentences.c`, `tests/test_realworld.c`: Word, scrambled sentence, Zipf top-2000, Tatoeba sentence, and slang/CLI benchmarks.
 
 ## Installation
 
@@ -45,6 +45,7 @@ make && sudo make install
 
 ```sh
 make test
+make bench
 ```
 
 ## License
