@@ -1,2 +1,3 @@
-void set_fail_realloc(int val);
-void *test_realloc(void *ptr, size_t size);
+extern int fail_realloc;
+
+void *stub_realloc(void *ptr, size_t size);

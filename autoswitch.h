@@ -1,3 +1,5 @@
+#define STATIC_ASSERT(name, cond) typedef char static_assert_##name[(cond) ? 1 : -1]
+
 enum {
 	AS_LAYOUT_US = 0,
 	AS_LAYOUT_RU = 1,
@@ -5,6 +7,46 @@ enum {
 	AS_KEYMAP_SIZE = 64,
 	AS_TRI_BOUND = 33,
 	AS_TRI_BASE = 34
+};
+
+struct as_key {
+	uint32_t keycode;
+	uint8_t shifted;
+	uint8_t upper;
+};
+
+struct autoswitch_revert {
+	struct as_key keys[AS_MAX_KEYS + 1];
+	struct as_key tail[AS_MAX_KEYS];
+	size_t len;
+	size_t token_len;
+	size_t tail_len;
+	uint32_t orig_layout;
+	int valid;
+	uint8_t tail_spaces;
+	uint8_t reverted;
+};
+
+struct autoswitch_f11_op {
+	const struct as_key *keys;
+	const struct as_key *tail;
+	size_t bs_count;
+	size_t len;
+	size_t tail_len;
+	uint32_t target_layout;
+	int excl_changed;
+};
+
+struct autoswitch_state {
+	struct autoswitch_revert last_switch;
+	struct as_key keys[AS_MAX_KEYS];
+	uint32_t *excl;
+	size_t len;
+	size_t excl_len;
+	size_t excl_cap;
+	uint32_t layout;
+	uint8_t word_count;
+	uint8_t overflowed;
 };
 
 enum {
@@ -54,55 +96,10 @@ enum {
 	AS_RU_YO
 };
 
-struct as_key {
-	uint32_t keycode;
-	uint8_t shifted;
-	uint8_t upper;
-	uint8_t is_space;
-};
-
-struct autoswitch_revert {
-	int valid;
-	uint32_t orig_layout;
-	struct as_key keys[AS_MAX_KEYS + 1];
-	size_t len;
-	size_t token_len;
-	struct as_key tail[AS_MAX_KEYS];
-	size_t tail_len;
-	uint8_t tail_spaces;
-	uint8_t reverted;
-};
-
-struct autoswitch_f11_op {
-	size_t bs_count;
-	uint32_t target_layout;
-	const struct as_key *keys;
-	size_t len;
-	const struct as_key *tail;
-	size_t tail_len;
-	int excl_changed;
-};
-
-struct autoswitch_state {
-	struct as_key keys[AS_MAX_KEYS];
-	size_t len;
-	uint8_t word_count;
-	uint8_t overflowed;
-	uint32_t layout;
-	int replaying;
-	struct as_key last_word[AS_MAX_KEYS];
-	size_t last_word_len;
-	uint32_t last_word_layout;
-	struct autoswitch_revert last_switch;
-	uint32_t *excl;
-	size_t excl_len;
-	size_t excl_cap;
-};
-
 struct as_keymap_entry {
+	uint16_t flags;
 	int8_t en;
 	int8_t ru;
-	uint16_t flags;
 };
 
 struct as_trigram {
@@ -127,10 +124,10 @@ struct as_slice_score {
 };
 
 struct as_word_ctx {
-	size_t en_len;
-	size_t ru_len;
 	const struct as_keymap_entry *en_first;
 	const struct as_keymap_entry *ru_first;
+	size_t en_len;
+	size_t ru_len;
 	int en_prev;
 	int en_p2;
 	int en_p1;
@@ -140,40 +137,45 @@ struct as_word_ctx {
 	int mid_upper;
 };
 
+STATIC_ASSERT(keymap_fits_slash, KEY_SLASH < AS_KEYMAP_SIZE);
+STATIC_ASSERT(keymap_fits_space, KEY_SPACE < AS_KEYMAP_SIZE);
+STATIC_ASSERT(ru_alphabet_size, AS_RU_YO + 1 == AS_TRI_BOUND);
+STATIC_ASSERT(tri_base_size, AS_TRI_BASE == AS_TRI_BOUND + 1);
+
 static const struct as_keymap_entry as_keyinfo[AS_KEYMAP_SIZE] = {
-	[KEY_Q] = { 16, AS_RU_J, AS_KF_TYPING },
-	[KEY_W] = { 22, AS_RU_TS, AS_KF_TYPING },
-	[KEY_E] = { 4, AS_RU_U, AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE },
-	[KEY_R] = { 17, AS_RU_K, AS_KF_TYPING | AS_KF_RU_SINGLE },
-	[KEY_T] = { 19, AS_RU_YE, AS_KF_TYPING | AS_KF_RU_VOWEL },
-	[KEY_Y] = { 24, AS_RU_N, AS_KF_TYPING | AS_KF_EN_VOWEL },
-	[KEY_U] = { 20, AS_RU_G, AS_KF_TYPING | AS_KF_EN_VOWEL },
-	[KEY_I] = { 8, AS_RU_SH, AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_EN_SINGLE },
-	[KEY_O] = { 14, AS_RU_SHCH, AS_KF_TYPING | AS_KF_EN_VOWEL },
-	[KEY_P] = { 15, AS_RU_Z, AS_KF_TYPING },
-	[KEY_LEFTBRACE] = { -1, AS_RU_KH, AS_KF_TYPING | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS },
-	[KEY_RIGHTBRACE] = { -1, AS_RU_HARD, AS_KF_TYPING | AS_KF_HARD_RU_ALWAYS | AS_KF_RU_NO_START },
-	[KEY_A] = { 0, AS_RU_F, AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_EN_SINGLE },
-	[KEY_S] = { 18, AS_RU_YERY, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_NO_START },
-	[KEY_D] = { 3, AS_RU_V, AS_KF_TYPING | AS_KF_RU_SINGLE },
-	[KEY_F] = { 5, AS_RU_A, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE },
-	[KEY_G] = { 6, AS_RU_P, AS_KF_TYPING },
-	[KEY_H] = { 7, AS_RU_R, AS_KF_TYPING },
-	[KEY_J] = { 9, AS_RU_O, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE },
-	[KEY_K] = { 10, AS_RU_L, AS_KF_TYPING },
-	[KEY_L] = { 11, AS_RU_D, AS_KF_TYPING },
-	[KEY_SEMICOLON] = { -1, AS_RU_ZH, AS_KF_TYPING | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS },
-	[KEY_APOSTROPHE] = { -1, AS_RU_E, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT },
-	[KEY_GRAVE] = { -1, AS_RU_YO, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS },
-	[KEY_Z] = { 25, AS_RU_YA, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE },
-	[KEY_X] = { 23, AS_RU_CH, AS_KF_TYPING },
-	[KEY_C] = { 2, AS_RU_S, AS_KF_TYPING | AS_KF_RU_SINGLE },
-	[KEY_V] = { 21, AS_RU_M, AS_KF_TYPING },
-	[KEY_B] = { 1, AS_RU_I, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE },
-	[KEY_N] = { 13, AS_RU_T, AS_KF_TYPING },
-	[KEY_M] = { 12, AS_RU_SOFT, AS_KF_TYPING | AS_KF_RU_NO_START },
-	[KEY_COMMA] = { -1, AS_RU_B, AS_KF_TYPING | AS_KF_RU_CAP_PUNCT },
-	[KEY_DOT] = { -1, AS_RU_YU, AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT },
+	[KEY_Q] = { AS_KF_TYPING, 16, AS_RU_J },
+	[KEY_W] = { AS_KF_TYPING, 22, AS_RU_TS },
+	[KEY_E] = { AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE, 4, AS_RU_U },
+	[KEY_R] = { AS_KF_TYPING | AS_KF_RU_SINGLE, 17, AS_RU_K },
+	[KEY_T] = { AS_KF_TYPING | AS_KF_RU_VOWEL, 19, AS_RU_YE },
+	[KEY_Y] = { AS_KF_TYPING | AS_KF_EN_VOWEL, 24, AS_RU_N },
+	[KEY_U] = { AS_KF_TYPING | AS_KF_EN_VOWEL, 20, AS_RU_G },
+	[KEY_I] = { AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_EN_SINGLE, 8, AS_RU_SH },
+	[KEY_O] = { AS_KF_TYPING | AS_KF_EN_VOWEL, 14, AS_RU_SHCH },
+	[KEY_P] = { AS_KF_TYPING, 15, AS_RU_Z },
+	[KEY_LEFTBRACE] = { AS_KF_TYPING | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS, -1, AS_RU_KH },
+	[KEY_RIGHTBRACE] = { AS_KF_TYPING | AS_KF_HARD_RU_ALWAYS | AS_KF_RU_NO_START, -1, AS_RU_HARD },
+	[KEY_A] = { AS_KF_TYPING | AS_KF_EN_VOWEL | AS_KF_EN_SINGLE, 0, AS_RU_F },
+	[KEY_S] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_NO_START, 18, AS_RU_YERY },
+	[KEY_D] = { AS_KF_TYPING | AS_KF_RU_SINGLE, 3, AS_RU_V },
+	[KEY_F] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE, 5, AS_RU_A },
+	[KEY_G] = { AS_KF_TYPING, 6, AS_RU_P },
+	[KEY_H] = { AS_KF_TYPING, 7, AS_RU_R },
+	[KEY_J] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE, 9, AS_RU_O },
+	[KEY_K] = { AS_KF_TYPING, 10, AS_RU_L },
+	[KEY_L] = { AS_KF_TYPING, 11, AS_RU_D },
+	[KEY_SEMICOLON] = { AS_KF_TYPING | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS, -1, AS_RU_ZH },
+	[KEY_APOSTROPHE] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT, -1, AS_RU_E },
+	[KEY_GRAVE] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT | AS_KF_HARD_RU_ALWAYS, -1, AS_RU_YO },
+	[KEY_Z] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE, 25, AS_RU_YA },
+	[KEY_X] = { AS_KF_TYPING, 23, AS_RU_CH },
+	[KEY_C] = { AS_KF_TYPING | AS_KF_RU_SINGLE, 2, AS_RU_S },
+	[KEY_V] = { AS_KF_TYPING, 21, AS_RU_M },
+	[KEY_B] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_SINGLE, 1, AS_RU_I },
+	[KEY_N] = { AS_KF_TYPING, 13, AS_RU_T },
+	[KEY_M] = { AS_KF_TYPING | AS_KF_RU_NO_START, 12, AS_RU_SOFT },
+	[KEY_COMMA] = { AS_KF_TYPING | AS_KF_RU_CAP_PUNCT, -1, AS_RU_B },
+	[KEY_DOT] = { AS_KF_TYPING | AS_KF_RU_VOWEL | AS_KF_RU_CAP_PUNCT, -1, AS_RU_YU }
 };
 
 static const uint64_t as_ru_bad_next[33] = {
@@ -193,15 +195,17 @@ static const uint64_t as_ru_bad_next[33] = {
 	[AS_RU_E] = ((uint64_t)1 << AS_RU_HARD) | ((uint64_t)1 << AS_RU_YERY) | ((uint64_t)1 << AS_RU_SOFT),
 	[AS_RU_YU] = ((uint64_t)1 << AS_RU_HARD) | ((uint64_t)1 << AS_RU_YERY) | ((uint64_t)1 << AS_RU_SOFT),
 	[AS_RU_YA] = ((uint64_t)1 << AS_RU_HARD) | ((uint64_t)1 << AS_RU_YERY) | ((uint64_t)1 << AS_RU_SOFT),
-	[AS_RU_YO] = ((uint64_t)1 << AS_RU_HARD) | ((uint64_t)1 << AS_RU_YERY) | ((uint64_t)1 << AS_RU_SOFT),
+	[AS_RU_YO] = ((uint64_t)1 << AS_RU_HARD) | ((uint64_t)1 << AS_RU_YERY) | ((uint64_t)1 << AS_RU_SOFT)
 };
 
 static const int8_t as_en_start[26] = {
 	  4,   4,   6,   3,   1,   2,   1,   2,   0,  -4,  -3,   1,   3,  -2,  -1,   4, -16,   2,   7,   4,  -5,  -5,   2, -24,  -4, -16
 };
+
 static const int8_t as_en_end[26] = {
 	 -6, -11, -11,   4,   0,  -4,   4,  -2, -12, -15,   1,  -3,  -4,   0,  -7,  -6, -11,  -1,   3,  -1,  -8, -14,  -3,  -1,   7,  -3
 };
+
 static const int8_t as_en_bigram[26][26] = {
 	{ -16,  -2,   3,   2, -12,  -8,   0,  -6,   1, -18,  -3,   7,   2,   9, -17,   0, -25,   8,   4,   7,  -3,  -4,  -6, -15,  -1, -10 },
 	{   9,  -1, -18, -17,  10, -26, -32, -15,   6, -12, -32,   9, -19, -17,   8, -22, -31,   7,  -1,  -9,   6, -15, -19, -32,  -1, -32 },
@@ -228,14 +232,17 @@ static const int8_t as_en_bigram[26][26] = {
 	{  11, -11, -17,  -7,  10, -13, -19,   6,   9, -25, -12,  -6, -15,   2,   6, -24, -32,   0,   1, -17, -19, -32, -17, -32,  -8, -32 },
 	{   5, -18,   9, -32,   5, -11, -32,  -1,   8, -32, -32,  -9, -17, -32,  -4,  11, -11, -32, -21,   7,  -6, -13, -13,  -9,  -2, -32 },
 	{   1,  -7,  -8,  -8,   4, -19, -15, -19,   0, -32, -20,  -4,  -7,  -5,   6,  -7, -32,  -8,   1, -10,  -7, -16, -11, -26, -28, -20 },
-	{   8, -12, -32, -32,  13, -32, -12,  -5,   8, -32, -32,  -2, -10, -19,   6, -17, -32, -13, -17, -18,   0, -15, -32, -32,   3,   5 },
+	{   8, -12, -32, -32,  13, -32, -12,  -5,   8, -32, -32,  -2, -10, -19,   6, -17, -32, -13, -17, -18,   0, -15, -32, -32,   3,   5 }
 };
+
 static const int8_t as_ru_start[33] = {
 	 -4,   2,   5,  -1,   3,  -8,  -6,   2,  -1, -22,   3,  -2,   3,   4,   4,   9,   2,   7,   1,   1,  -6,  -4, -13,  -4,  -7, -25, -32, -32, -32,  -7, -18, -12, -10
 };
+
 static const int8_t as_ru_end[33] = {
 	 -1, -15,  -7, -10,  -9,  -1, -15,  -9,   0,   7,  -5,  -3,   2,  -7,  -4, -19, -10, -11,  -3,   1,  -9,   3,  -6, -15, -13, -20, -12,   2,   7, -12,   6,   6,  -3
 };
+
 static const int8_t as_ru_bigram[33][33] = {
 	{ -24,  -2,   2,  -6,   1,   1,  -4,   1, -13,  -1,   0,   7,   1,   6, -24,  -3,   3,   3,   6, -11, -12,  -4,  -9,  -5,  -5, -10, -32, -32, -32, -25,  -2,  -1,  -1 },
 	{   6, -11, -12, -32, -17,  10, -32, -20,   7, -32,  -6,   5, -12,  -2,  10, -32,   7,  -3, -18,   5, -32, -12, -32, -26, -23,  -4,  -5,   5,  -8, -13, -18,  -2,   8 },
@@ -269,8 +276,9 @@ static const int8_t as_ru_bigram[33][33] = {
 	{ -32,  -5,   1,  -6,   4, -32, -32, -13, -32,   6,   6,   8,   4,   8, -32,  -5,   5,  -3,  11, -32,  -3,  -9, -32, -32,  -3, -32, -32, -32, -32, -13, -32, -18, -32 },
 	{ -19,   2, -17, -13,   2, -32,  -9,  -5, -21, -13,  -6, -10, -10,  -6, -32, -16,  -1,   4,   8, -32, -21, -15, -14,   3, -12,   1, -32, -32, -32, -21, -11, -17, -32 },
 	{ -32, -16,  -3,  -9,  -1,   0,  -7,  -1, -17,  -8,  -7,   1,  -1,   1, -29, -12,  -9,  -2,   7, -32, -32,  -6, -15,  -6, -17,  -5, -32, -31, -32, -25,  -4, -15,  -2 },
-	{ -13,  -4,  -1,  -4,   3,  -6,  -6,  -2, -16,   0,  -1,   6,   2,   8, -13,  -6,   7,   4,   6, -16, -16,  -9, -11,  -3,  -1,  -9, -32, -32, -32, -32, -18, -15, -32 },
+	{ -13,  -4,  -1,  -4,   3,  -6,  -6,  -2, -16,   0,  -1,   6,   2,   8, -13,  -6,   7,   4,   6, -16, -16,  -9, -11,  -3,  -1,  -9, -32, -32, -32, -32, -18, -15, -32 }
 };
+
 static const struct as_trigram as_trigrams[1500] = {
 	{    19U,   4, -14 }, {    24U,   2, -14 }, {    48U,   0,   5 }, {    76U,  -6,   6 },
 	{    79U,  -6,   9 }, {    86U,  -6,  10 }, {   102U, -14,   4 }, {   106U,   9,  -9 },
@@ -646,69 +654,96 @@ static const struct as_trigram as_trigrams[1500] = {
 	{ 39001U,   2, -14 }, { 39005U,   3, -14 }, { 39008U,   0, -14 }, { 39010U,   7, -14 },
 	{ 39016U,  -4, -14 }, { 39069U,   6,   0 }, { 39071U,   1,   0 }, { 39073U,   5,   0 },
 	{ 39082U,   4,   0 }, { 39083U,   5,   0 }, { 39086U,   5,   0 }, { 39088U,   7,   0 },
-	{ 39091U,   4,   0 }, { 39103U,   5,   0 }, { 39120U,   3,   0 }, { 39125U,   3,   0 },
+	{ 39091U,   4,   0 }, { 39103U,   5,   0 }, { 39120U,   3,   0 }, { 39125U,   3,   0 }
 };
 
-static inline const struct as_keymap_entry *
-as_lookup_key(uint32_t keycode)
+static const uint16_t as_en_two_letter[24] = {
+	(KEY_T << 8) | KEY_O, (KEY_O << 8) | KEY_N,
+	(KEY_I << 8) | KEY_N, (KEY_N << 8) | KEY_O,
+	(KEY_D << 8) | KEY_O, (KEY_O << 8) | KEY_R,
+	(KEY_W << 8) | KEY_E, (KEY_I << 8) | KEY_S,
+	(KEY_I << 8) | KEY_T, (KEY_A << 8) | KEY_S,
+	(KEY_M << 8) | KEY_Y, (KEY_S << 8) | KEY_O,
+	(KEY_U << 8) | KEY_P, (KEY_U << 8) | KEY_S,
+	(KEY_M << 8) | KEY_E, (KEY_B << 8) | KEY_E,
+	(KEY_A << 8) | KEY_N, (KEY_O << 8) | KEY_H,
+	(KEY_O << 8) | KEY_K, (KEY_A << 8) | KEY_M,
+	(KEY_G << 8) | KEY_O, (KEY_B << 8) | KEY_Y,
+	(KEY_H << 8) | KEY_I, (KEY_I << 8) | KEY_F
+};
+
+static const uint16_t as_ru_two_letter[15] = {
+	(KEY_Y << 8) | KEY_F, (KEY_Y << 8) | KEY_J,
+	(KEY_J << 8) | KEY_N, (KEY_J << 8) | KEY_Y,
+	(KEY_T << 8) | KEY_Q, (KEY_B << 8) | KEY_V,
+	(KEY_N << 8) | KEY_F, (KEY_N << 8) | KEY_T,
+	(KEY_Y << 8) | KEY_B, (KEY_N << 8) | KEY_S,
+	(KEY_L << 8) | KEY_J, (KEY_G << 8) | KEY_J,
+	(KEY_C << 8) | KEY_J, (KEY_N << 8) | KEY_J,
+	(KEY_T << 8) | KEY_T
+};
+
+static int
+cmp_trigram(const void *key, const void *elem)
+{
+	const uint16_t *id;
+	const struct as_trigram *t;
+
+	id = key;
+	t = elem;
+	if (*id < t->id)
+		return -1;
+	return *id > t->id;
+}
+
+static const struct as_keymap_entry *
+lookup_key(uint32_t keycode)
 {
 	if (keycode >= AS_KEYMAP_SIZE || !(as_keyinfo[keycode].flags & AS_KF_TYPING))
 		return NULL;
 	return &as_keyinfo[keycode];
 }
 
-static inline const struct as_trigram *
-as_lookup_trigram(int a, int b, int c)
+static const struct as_trigram *
+lookup_trigram(int a, int b, int c)
 {
-	size_t lo = 0;
-	size_t hi = sizeof(as_trigrams) / sizeof(as_trigrams[0]);
-	size_t mid;
 	uint16_t id;
 
 	id = (uint16_t)((a * AS_TRI_BASE + b) * AS_TRI_BASE + c);
-	while (lo < hi) {
-		mid = lo + (hi - lo) / 2;
-		if (as_trigrams[mid].id < id)
-			lo = mid + 1;
-		else if (as_trigrams[mid].id > id)
-			hi = mid;
-		else
-			return &as_trigrams[mid];
-	}
-	return NULL;
+	return bsearch(&id, as_trigrams, sizeof(as_trigrams) / sizeof(as_trigrams[0]), sizeof(as_trigrams[0]), cmp_trigram);
 }
 
-static inline int
-as_ru_impossible_pair(int prev_ru, int cur_ru)
+static int
+ru_impossible_pair(int prev_ru, int cur_ru)
 {
 	return (as_ru_bad_next[prev_ru] & ((uint64_t)1 << cur_ru)) != 0;
 }
 
-static inline int
-as_is_ru_cap_key(uint32_t keycode)
+static int
+is_ru_cap_key(uint32_t keycode)
 {
 	const struct as_keymap_entry *ent;
 
-	ent = as_lookup_key(keycode);
+	ent = lookup_key(keycode);
 	return ent && (ent->flags & AS_KF_RU_CAP_PUNCT);
 }
 
-static inline int
-as_is_lead_delim_key(const struct as_key *k)
+static int
+is_space(const struct as_key *k)
 {
-	return k->shifted && (k->keycode == KEY_9 || k->keycode == KEY_2);
+	return k->keycode == KEY_SPACE;
 }
 
-static inline int
-as_is_lead_delim(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
+static int
+is_lead_delim(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
 {
-	if (cur_word_len || pos + 1 >= len || buf[pos + 1].is_space)
+	if (cur_word_len || pos + 1 >= len || is_space(&buf[pos + 1]))
 		return 0;
-	return as_is_lead_delim_key(&buf[pos]);
+	return buf[pos].shifted && (buf[pos].keycode == KEY_9 || buf[pos].keycode == KEY_2);
 }
 
-static inline int
-as_is_trail_punct_key(const struct as_key *k, int has_dot_pair, int prev_upper)
+static int
+is_trail_punct_key(const struct as_key *k, int has_dot_pair, int prev_upper)
 {
 	if (k->keycode == KEY_SLASH)
 		return 1;
@@ -721,8 +756,8 @@ as_is_trail_punct_key(const struct as_key *k, int has_dot_pair, int prev_upper)
 	return 0;
 }
 
-static inline int
-as_is_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
+static int
+is_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
 {
 	size_t j;
 	int has_dot_pair = 0;
@@ -731,37 +766,37 @@ as_is_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cur_w
 	if (!cur_word_len)
 		return 0;
 	prev_upper = pos > 0 ? buf[pos - 1].upper : 0;
-	if ((pos + 1 < len && buf[pos + 1].keycode == KEY_DOT && !buf[pos + 1].is_space) || (pos > 0 && buf[pos - 1].keycode == KEY_DOT && !buf[pos - 1].is_space))
+	if ((pos + 1 < len && buf[pos + 1].keycode == KEY_DOT) || (pos > 0 && buf[pos - 1].keycode == KEY_DOT))
 		has_dot_pair = 1;
-	if (!as_is_trail_punct_key(&buf[pos], has_dot_pair, prev_upper))
+	if (!is_trail_punct_key(&buf[pos], has_dot_pair, prev_upper))
 		return 0;
-	for (j = pos + 1; j < len && !buf[j].is_space; j++) {
-		if (!as_is_trail_punct_key(&buf[j], has_dot_pair || buf[j - 1].keycode == KEY_DOT, prev_upper))
+	for (j = pos + 1; j < len && !is_space(&buf[j]); j++) {
+		if (!is_trail_punct_key(&buf[j], has_dot_pair || buf[j - 1].keycode == KEY_DOT, prev_upper))
 			return 0;
 	}
 	return 1;
 }
 
-static inline int
-as_is_at_word_end(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
+static int
+is_at_word_end(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len)
 {
-	if (pos + 1 >= len || buf[pos + 1].is_space)
+	if (pos + 1 >= len || is_space(&buf[pos + 1]))
 		return 1;
-	return as_is_trail_punct(buf, len, pos + 1, cur_word_len);
+	return is_trail_punct(buf, len, pos + 1, cur_word_len);
 }
 
-static inline int
-as_is_interior_hyphen(const struct as_key *buf, size_t len, size_t pos, size_t sub_len)
+static int
+is_interior_hyphen(const struct as_key *buf, size_t len, size_t pos, size_t sub_len)
 {
 	if (!sub_len || buf[pos].shifted || buf[pos].keycode != KEY_MINUS)
 		return 0;
-	if (pos + 1 >= len || buf[pos + 1].is_space)
+	if (pos + 1 >= len || is_space(&buf[pos + 1]))
 		return 0;
-	return as_lookup_key(buf[pos + 1].keycode) ? 1 : 0;
+	return !!lookup_key(buf[pos + 1].keycode);
 }
 
-static inline int
-as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout, int allow_ru_cap)
+static int
+is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout, int allow_ru_cap)
 {
 	if (keycode >= KEY_1 && keycode <= KEY_EQUAL)
 		return 1;
@@ -775,21 +810,22 @@ as_is_code_or_symbol_key(uint32_t keycode, uint8_t shifted, uint32_t layout, int
 		return 0;
 	if (keycode == KEY_RIGHTBRACE)
 		return 1;
-	return as_is_ru_cap_key(keycode) && !allow_ru_cap;
+	return is_ru_cap_key(keycode) && !allow_ru_cap;
 }
 
-static inline int
-as_is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
+static int
+is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
 {
-	size_t end = pos + 1;
+	size_t end;
 	size_t rem;
 	uint32_t c0;
 	uint32_t c1;
 
-	while (end < len && !buf[end].is_space)
+	end = pos + 1;
+	while (end < len && !is_space(&buf[end]))
 		end++;
 	while (end > pos + 1) {
-		if (as_is_trail_punct(buf, end, end - 1, 1)) {
+		if (is_trail_punct(buf, end, end - 1, 1)) {
 			end--;
 			continue;
 		}
@@ -812,24 +848,24 @@ as_is_en_contraction(const struct as_key *buf, size_t len, size_t pos)
 	return 0;
 }
 
-static inline void
-as_word_begin(struct as_word_ctx *w)
+static void
+word_begin(struct as_word_ctx *w)
 {
 	w->en_len = 0;
 	w->ru_len = 0;
 	w->en_first = NULL;
 	w->ru_first = NULL;
 	w->en_prev = -1;
-	w->en_p2 = -1;
+	w->en_p2 = AS_TRI_BOUND;
 	w->en_p1 = -1;
-	w->ru_p2 = -1;
+	w->ru_p2 = AS_TRI_BOUND;
 	w->ru_p1 = -1;
 	w->has_lower = 0;
 	w->mid_upper = 0;
 }
 
-static inline void
-as_word_push_en(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct as_slice_score *out)
+static void
+word_push_en(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct as_slice_score *out)
 {
 	const struct as_trigram *tri;
 
@@ -840,19 +876,10 @@ as_word_push_en(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct
 		w->en_len = 1;
 		return;
 	}
-	if (w->en_len == 1) {
+	if (w->en_len == 1)
 		out->en += w->en_first->en >= 0 ? as_en_start[w->en_first->en] : -12;
-		out->en += (w->en_prev >= 0 && ent->en >= 0) ? as_en_bigram[w->en_prev][ent->en] : -12;
-		if (w->en_p1 >= 0 && ent->en >= 0 && (tri = as_lookup_trigram(AS_TRI_BOUND, w->en_p1, ent->ru)))
-			out->tri_en += tri->en;
-		w->en_p2 = w->en_p1;
-		w->en_p1 = ent->en >= 0 ? ent->ru : -1;
-		w->en_prev = ent->en;
-		w->en_len = 2;
-		return;
-	}
 	out->en += (w->en_prev >= 0 && ent->en >= 0) ? as_en_bigram[w->en_prev][ent->en] : -12;
-	if (w->en_p2 >= 0 && w->en_p1 >= 0 && ent->en >= 0 && (tri = as_lookup_trigram(w->en_p2, w->en_p1, ent->ru)))
+	if (w->en_p2 >= 0 && w->en_p1 >= 0 && ent->en >= 0 && (tri = lookup_trigram(w->en_p2, w->en_p1, ent->ru)))
 		out->tri_en += tri->en;
 	w->en_p2 = w->en_p1;
 	w->en_p1 = ent->en >= 0 ? ent->ru : -1;
@@ -860,8 +887,8 @@ as_word_push_en(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct
 	w->en_len++;
 }
 
-static inline void
-as_word_push_ru(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct as_slice_score *out)
+static void
+word_push_ru(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct as_slice_score *out)
 {
 	const struct as_trigram *tri;
 
@@ -871,28 +898,18 @@ as_word_push_ru(struct as_word_ctx *w, const struct as_keymap_entry *ent, struct
 		w->ru_len = 1;
 		return;
 	}
-	if (w->ru_len == 1) {
+	if (w->ru_len == 1)
 		out->ru += as_ru_start[w->ru_first->ru];
-		out->ru += as_ru_bigram[w->ru_p1][ent->ru];
-		tri = as_lookup_trigram(AS_TRI_BOUND, w->ru_p1, ent->ru);
-		if (tri)
-			out->tri_ru += tri->ru;
-		w->ru_p2 = w->ru_p1;
-		w->ru_p1 = ent->ru;
-		w->ru_len = 2;
-		return;
-	}
 	out->ru += as_ru_bigram[w->ru_p1][ent->ru];
-	tri = as_lookup_trigram(w->ru_p2, w->ru_p1, ent->ru);
-	if (tri)
+	if ((tri = lookup_trigram(w->ru_p2, w->ru_p1, ent->ru)))
 		out->tri_ru += tri->ru;
 	w->ru_p2 = w->ru_p1;
 	w->ru_p1 = ent->ru;
 	w->ru_len++;
 }
 
-static inline void
-as_word_finish(struct as_word_ctx *w, struct as_slice_score *out)
+static void
+word_finish(const struct as_word_ctx *w, struct as_slice_score *out)
 {
 	const struct as_trigram *tri;
 
@@ -905,23 +922,22 @@ as_word_finish(struct as_word_ctx *w, struct as_slice_score *out)
 			out->en += (w->en_first->flags & AS_KF_EN_SINGLE) ? 4 : -8;
 	} else if (w->en_len >= 2) {
 		out->en += w->en_prev >= 0 ? as_en_end[w->en_prev] : -12;
-		if (w->en_p2 >= 0 && w->en_p1 >= 0 && (tri = as_lookup_trigram(w->en_p2, w->en_p1, AS_TRI_BOUND)))
+		if (w->en_p2 >= 0 && w->en_p1 >= 0 && (tri = lookup_trigram(w->en_p2, w->en_p1, AS_TRI_BOUND)))
 			out->tri_en += tri->en;
 	}
 	if (w->ru_len == 1) {
 		out->ru += (w->ru_first->flags & AS_KF_RU_SINGLE) ? 4 : -8;
 	} else if (w->ru_len >= 2) {
 		out->ru += as_ru_end[w->ru_p1];
-		tri = as_lookup_trigram(w->ru_p2, w->ru_p1, AS_TRI_BOUND);
-		if (tri)
+		if ((tri = lookup_trigram(w->ru_p2, w->ru_p1, AS_TRI_BOUND)))
 			out->tri_ru += tri->ru;
 	}
 	if (w->ru_len > 0 && w->ru_p1 == AS_RU_HARD)
 		out->hard_en = 1;
 }
 
-static inline void
-as_update_hard_flags(const struct as_key *buf, size_t len, size_t pos, const struct as_keymap_entry *ent, const struct as_word_ctx *w, int us_open_punct, struct as_slice_score *out)
+static void
+update_hard_flags(const struct as_key *buf, size_t len, size_t pos, const struct as_keymap_entry *ent, const struct as_word_ctx *w, int us_open_punct, struct as_slice_score *out)
 {
 	uint32_t kc;
 
@@ -929,45 +945,45 @@ as_update_hard_flags(const struct as_key *buf, size_t len, size_t pos, const str
 	if (!us_open_punct) {
 		if (ent->flags & AS_KF_HARD_RU_ALWAYS)
 			out->hard_ru = 1;
-		if ((kc == KEY_COMMA || kc == KEY_DOT) && (!w->ru_len || !as_is_at_word_end(buf, len, pos, w->ru_len + 1)))
+		if ((kc == KEY_COMMA || kc == KEY_DOT) && (!w->ru_len || !is_at_word_end(buf, len, pos, w->ru_len + 1)))
 			out->hard_ru = 1;
-		if (kc == KEY_APOSTROPHE && (!w->ru_len || !as_is_en_contraction(buf, len, pos)))
+		if (kc == KEY_APOSTROPHE && (!w->ru_len || !is_en_contraction(buf, len, pos)))
 			out->hard_ru = 1;
 	}
 	if (!w->ru_len && (ent->flags & AS_KF_RU_NO_START))
 		out->hard_en = 1;
-	if (w->ru_len > 0 && as_ru_impossible_pair(w->ru_p1, ent->ru))
+	if (w->ru_len > 0 && ru_impossible_pair(w->ru_p1, ent->ru))
 		out->hard_en = 1;
 }
 
-static inline int
-as_should_skip_en(const struct as_key *buf, size_t len, size_t pos, size_t sub_len, int us_open_punct)
+static int
+should_skip_en(const struct as_key *buf, size_t len, size_t pos, size_t sub_len, int us_open_punct)
 {
 	uint32_t kc;
-	int at_end;
 
-	if (us_open_punct || buf[pos].shifted)
-		return us_open_punct;
-	kc = buf[pos].keycode;
-	at_end = as_is_at_word_end(buf, len, pos, sub_len);
-	if (at_end && sub_len > 3 && (kc == KEY_COMMA || kc == KEY_DOT))
+	if (us_open_punct)
 		return 1;
-	if (sub_len > 1 && kc == KEY_APOSTROPHE && as_is_en_contraction(buf, len, pos))
+	if (buf[pos].shifted)
+		return 0;
+	kc = buf[pos].keycode;
+	if (sub_len > 3 && (kc == KEY_COMMA || kc == KEY_DOT) && is_at_word_end(buf, len, pos, sub_len))
+		return 1;
+	if (sub_len > 1 && kc == KEY_APOSTROPHE && is_en_contraction(buf, len, pos))
 		return 1;
 	return 0;
 }
 
-static inline int
-as_score_key(const struct as_key *buf, size_t len, size_t pos, uint32_t active_layout, size_t *cur_word_len, struct as_word_ctx *w, struct as_slice_score *out)
+static int
+score_key(const struct as_key *buf, size_t len, size_t pos, uint32_t active_layout, size_t *cur_word_len, struct as_word_ctx *w, struct as_slice_score *out)
 {
 	const struct as_keymap_entry *ent;
 	int allow_ru_cap;
 	int us_open_punct;
 
-	allow_ru_cap = (!*cur_word_len && pos + 1 < len && !buf[pos + 1].is_space);
-	if (as_is_code_or_symbol_key(buf[pos].keycode, buf[pos].shifted, active_layout, allow_ru_cap))
+	allow_ru_cap = (!*cur_word_len && pos + 1 < len && !is_space(&buf[pos + 1]));
+	if (is_code_or_symbol_key(buf[pos].keycode, buf[pos].shifted, active_layout, allow_ru_cap))
 		return 0;
-	if (!(ent = as_lookup_key(buf[pos].keycode)))
+	if (!(ent = lookup_key(buf[pos].keycode)))
 		return 0;
 	out->letters++;
 	(*cur_word_len)++;
@@ -983,15 +999,15 @@ as_score_key(const struct as_key *buf, size_t len, size_t pos, uint32_t active_l
 	if (ent->flags & AS_KF_RU_VOWEL)
 		out->has_ru_vowel = 1;
 	us_open_punct = (active_layout == AS_LAYOUT_US && buf[pos].shifted && *cur_word_len == 1 && (ent->flags & AS_KF_RU_CAP_PUNCT));
-	as_update_hard_flags(buf, len, pos, ent, w, us_open_punct, out);
-	if (!as_should_skip_en(buf, len, pos, w->ru_len + 1, us_open_punct))
-		as_word_push_en(w, ent, out);
-	as_word_push_ru(w, ent, out);
+	update_hard_flags(buf, len, pos, ent, w, us_open_punct, out);
+	if (!should_skip_en(buf, len, pos, w->ru_len + 1, us_open_punct))
+		word_push_en(w, ent, out);
+	word_push_ru(w, ent, out);
 	return 1;
 }
 
-static inline int
-as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout, struct as_slice_score *out)
+static int
+score_slice(const struct as_key *buf, size_t len, uint32_t active_layout, struct as_slice_score *out)
 {
 	struct as_word_ctx w;
 	size_t i;
@@ -1000,68 +1016,44 @@ as_score_slice(const struct as_key *buf, size_t len, uint32_t active_layout, str
 	memset(out, 0, sizeof(*out));
 	out->words = 1;
 	out->all_caps = 1;
-	as_word_begin(&w);
+	word_begin(&w);
 	for (i = 0; i < len; i++) {
-		if (buf[i].is_space) {
-			as_word_finish(&w, out);
+		if (is_space(&buf[i])) {
+			word_finish(&w, out);
 			out->words++;
 			cur_word_len = 0;
-			as_word_begin(&w);
+			word_begin(&w);
 			continue;
 		}
-		if (as_is_lead_delim(buf, len, i, cur_word_len) || as_is_trail_punct(buf, len, i, cur_word_len))
+		if (is_lead_delim(buf, len, i, cur_word_len) || is_trail_punct(buf, len, i, cur_word_len))
 			continue;
-		if (as_is_interior_hyphen(buf, len, i, w.ru_len)) {
-			as_word_finish(&w, out);
-			as_word_begin(&w);
+		if (is_interior_hyphen(buf, len, i, w.ru_len)) {
+			word_finish(&w, out);
+			word_begin(&w);
 			continue;
 		}
-		if (!as_score_key(buf, len, i, active_layout, &cur_word_len, &w, out))
+		if (!score_key(buf, len, i, active_layout, &cur_word_len, &w, out))
 			return 0;
 	}
-	as_word_finish(&w, out);
+	word_finish(&w, out);
 	return out->letters > 0;
 }
 
-static inline int
-as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
+static int
+allow_two_letter(const struct as_key *buf, uint32_t active_layout)
 {
-	static const uint16_t en_pairs[] = {
-		(KEY_T << 8) | KEY_O, (KEY_O << 8) | KEY_N,
-		(KEY_I << 8) | KEY_N, (KEY_N << 8) | KEY_O,
-		(KEY_D << 8) | KEY_O, (KEY_O << 8) | KEY_R,
-		(KEY_W << 8) | KEY_E, (KEY_I << 8) | KEY_S,
-		(KEY_I << 8) | KEY_T, (KEY_A << 8) | KEY_S,
-		(KEY_M << 8) | KEY_Y, (KEY_S << 8) | KEY_O,
-		(KEY_U << 8) | KEY_P, (KEY_U << 8) | KEY_S,
-		(KEY_M << 8) | KEY_E, (KEY_B << 8) | KEY_E,
-		(KEY_A << 8) | KEY_N, (KEY_O << 8) | KEY_H,
-		(KEY_O << 8) | KEY_K, (KEY_A << 8) | KEY_M,
-		(KEY_G << 8) | KEY_O, (KEY_B << 8) | KEY_Y,
-		(KEY_H << 8) | KEY_I, (KEY_I << 8) | KEY_F
-	};
-	static const uint16_t ru_pairs[] = {
-		(KEY_Y << 8) | KEY_F, (KEY_Y << 8) | KEY_J,
-		(KEY_J << 8) | KEY_N, (KEY_J << 8) | KEY_Y,
-		(KEY_T << 8) | KEY_Q, (KEY_B << 8) | KEY_V,
-		(KEY_N << 8) | KEY_F, (KEY_N << 8) | KEY_T,
-		(KEY_Y << 8) | KEY_B, (KEY_N << 8) | KEY_S,
-		(KEY_L << 8) | KEY_J, (KEY_G << 8) | KEY_J,
-		(KEY_C << 8) | KEY_J, (KEY_N << 8) | KEY_J,
-		(KEY_T << 8) | KEY_T
-	};
-	uint16_t pair;
 	const uint16_t *tbl;
 	size_t n;
 	size_t i;
+	uint16_t pair;
 
 	pair = (uint16_t)((buf[0].keycode << 8) | buf[1].keycode);
 	if (active_layout == AS_LAYOUT_RU) {
-		tbl = en_pairs;
-		n = sizeof(en_pairs) / sizeof(en_pairs[0]);
+		tbl = as_en_two_letter;
+		n = sizeof(as_en_two_letter) / sizeof(as_en_two_letter[0]);
 	} else {
-		tbl = ru_pairs;
-		n = sizeof(ru_pairs) / sizeof(ru_pairs[0]);
+		tbl = as_ru_two_letter;
+		n = sizeof(as_ru_two_letter) / sizeof(as_ru_two_letter[0]);
 	}
 	for (i = 0; i < n; i++) {
 		if (tbl[i] == pair)
@@ -1070,8 +1062,8 @@ as_allow_two_letter(const struct as_key *buf, uint32_t active_layout)
 	return 0;
 }
 
-static inline int
-as_flip_from_us(const struct as_key *buf, size_t len, const struct as_slice_score *s, int margin)
+static int
+flip_from_us(const struct as_key *buf, size_t len, const struct as_slice_score *s, int margin)
 {
 	int en;
 	int ru;
@@ -1083,10 +1075,10 @@ as_flip_from_us(const struct as_key *buf, size_t len, const struct as_slice_scor
 	if (s->hard_ru && s->letters >= 2)
 		return ru > en && (ru >= -26 || (ru - en) >= 24);
 	if (s->words == 1 && s->letters == 2 && len == 2)
-		return as_allow_two_letter(buf, AS_LAYOUT_US);
+		return allow_two_letter(buf, AS_LAYOUT_US);
 	if (s->words == 1 && s->letters <= 2)
 		return 0;
-	if (s->words == 1 && s->letters <= 5 && !s->has_en_vowel && !(buf[0].shifted && as_is_ru_cap_key(buf[0].keycode))) {
+	if (s->words == 1 && s->letters <= 5 && !s->has_en_vowel && !(buf[0].shifted && is_ru_cap_key(buf[0].keycode))) {
 		if (!s->has_ru_vowel)
 			return 0;
 		if (s->letters == 3)
@@ -1100,8 +1092,8 @@ as_flip_from_us(const struct as_key *buf, size_t len, const struct as_slice_scor
 	return (ru - en) >= margin;
 }
 
-static inline int
-as_flip_from_ru(const struct as_key *buf, size_t len, const struct as_slice_score *s, int margin)
+static int
+flip_from_ru(const struct as_key *buf, size_t len, const struct as_slice_score *s, int margin)
 {
 	int en;
 	int ru;
@@ -1115,7 +1107,7 @@ as_flip_from_ru(const struct as_key *buf, size_t len, const struct as_slice_scor
 	if (s->words == 1 && s->letters >= 3 && !s->has_ru_vowel && s->has_en_vowel && en >= 6)
 		return 1;
 	if (s->words == 1 && s->letters == 2 && len == 2)
-		return as_allow_two_letter(buf, AS_LAYOUT_RU);
+		return allow_two_letter(buf, AS_LAYOUT_RU);
 	if (s->words == 1 && s->letters <= 2)
 		return 0;
 	if (s->words == 1 && en < 0 && (en - ru) < (en < -10 ? 64 : margin - en))
@@ -1131,18 +1123,18 @@ autoswitch_should_flip(const struct as_key *buf, size_t len, uint32_t active_lay
 
 	if (!len || active_layout > AS_LAYOUT_RU)
 		return 0;
-	if (!as_score_slice(buf, len, active_layout, &s))
+	if (!score_slice(buf, len, active_layout, &s))
 		return 0;
 	if (s.has_camel || (s.all_caps && s.letters <= 5))
 		return 0;
 	margin = s.words >= 2 ? 16 : 15 + (int)s.letters / 2;
 	if (active_layout == AS_LAYOUT_US)
-		return as_flip_from_us(buf, len, &s, margin);
-	return as_flip_from_ru(buf, len, &s, margin);
+		return flip_from_us(buf, len, &s, margin);
+	return flip_from_ru(buf, len, &s, margin);
 }
 
-static inline int
-as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layout)
+static int
+word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
 	int en;
@@ -1150,7 +1142,7 @@ as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layo
 
 	if (!len)
 		return 0;
-	if (!as_score_slice(buf, len, active_layout, &s))
+	if (!score_slice(buf, len, active_layout, &s))
 		return 1;
 	en = s.en + s.tri_en;
 	ru = s.ru + s.tri_ru;
@@ -1159,14 +1151,14 @@ as_word_favors_active(const struct as_key *buf, size_t len, uint32_t active_layo
 	return s.hard_ru || ru > en;
 }
 
-static inline int
-as_word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layout)
+static int
+word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layout)
 {
 	struct as_slice_score s;
 	int en;
 	int ru;
 
-	if (!as_score_slice(buf, len, active_layout, &s))
+	if (!score_slice(buf, len, active_layout, &s))
 		return 1;
 	if (s.letters < 3)
 		return 0;
@@ -1177,16 +1169,8 @@ as_word_clearly_valid(const struct as_key *buf, size_t len, uint32_t active_layo
 	return !s.hard_en && (ru - en) >= 8;
 }
 
-static inline void
-autoswitch_reset(struct autoswitch_state *as)
-{
-	as->len = 0;
-	as->word_count = 0;
-	as->overflowed = 0;
-}
-
-static inline int
-as_is_us_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len, uint32_t layout)
+static int
+is_us_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len, uint32_t layout)
 {
 	size_t j;
 
@@ -1194,29 +1178,29 @@ as_is_us_trail_punct(const struct as_key *buf, size_t len, size_t pos, size_t cu
 		return 0;
 	if (buf[pos].shifted || (buf[pos].keycode != KEY_DOT && buf[pos].keycode != KEY_COMMA))
 		return 0;
-	for (j = pos + 1; j < len && !buf[j].is_space; j++) {
-		if (!as_is_trail_punct(buf, len, j, cur_word_len))
+	for (j = pos + 1; j < len && !is_space(&buf[j]); j++) {
+		if (!is_trail_punct(buf, len, j, cur_word_len))
 			return 0;
 	}
 	return 1;
 }
 
-static inline int
-as_is_us_lead_quote(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len, uint32_t layout)
+static int
+is_us_lead_quote(const struct as_key *buf, size_t len, size_t pos, size_t cur_word_len, uint32_t layout)
 {
 	size_t j;
 
 	if (layout != AS_LAYOUT_US || cur_word_len || !buf[pos].shifted || buf[pos].keycode != KEY_APOSTROPHE)
 		return 0;
-	for (j = pos + 2; j < len && !buf[j].is_space; j++) {
-		if (buf[j].shifted && buf[j].keycode == KEY_APOSTROPHE && as_is_trail_punct(buf, len, j, 1))
+	for (j = pos + 2; j < len && !is_space(&buf[j]); j++) {
+		if (buf[j].shifted && buf[j].keycode == KEY_APOSTROPHE && is_trail_punct(buf, len, j, 1))
 			return 1;
 	}
 	return 0;
 }
 
-static inline uint32_t
-as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
+static uint32_t
+hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 {
 	uint32_t h = 2166136261U;
 	size_t i;
@@ -1224,9 +1208,9 @@ as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 
 	h = (h ^ (uint8_t)layout) * 16777619U;
 	for (i = 0; i < len; i++) {
-		if (buf[i].is_space) {
+		if (is_space(&buf[i])) {
 			cur_word_len = 0;
-		} else if (as_is_lead_delim(buf, len, i, cur_word_len) || as_is_us_lead_quote(buf, len, i, cur_word_len, layout) || as_is_trail_punct(buf, len, i, cur_word_len) || as_is_us_trail_punct(buf, len, i, cur_word_len, layout)) {
+		} else if (is_lead_delim(buf, len, i, cur_word_len) || is_us_lead_quote(buf, len, i, cur_word_len, layout) || is_trail_punct(buf, len, i, cur_word_len) || is_us_trail_punct(buf, len, i, cur_word_len, layout)) {
 			continue;
 		} else {
 			cur_word_len++;
@@ -1235,6 +1219,46 @@ as_hash_token(const struct as_key *buf, size_t len, uint32_t layout)
 		h = (h ^ ((buf[i].keycode >> 8) & 0xffU)) * 16777619U;
 	}
 	return h ? h : 1U;
+}
+
+static uint32_t
+revert_expected_layout(const struct autoswitch_revert *rv)
+{
+	return rv->reverted ? rv->orig_layout : (rv->orig_layout ^ 1U);
+}
+
+static inline void
+autoswitch_reset(struct autoswitch_state *as)
+{
+	as->len = 0;
+	as->word_count = 0;
+	as->overflowed = 0;
+}
+
+static inline void
+autoswitch_clear_revert(struct autoswitch_state *as)
+{
+	as->last_switch.valid = 0;
+	as->last_switch.len = 0;
+	as->last_switch.token_len = 0;
+	as->last_switch.tail_len = 0;
+	as->last_switch.tail_spaces = 0;
+	as->last_switch.reverted = 0;
+}
+
+static inline void
+autoswitch_free(struct autoswitch_state *as)
+{
+	free(as->excl);
+	as->excl = NULL;
+	as->excl_len = 0;
+	as->excl_cap = 0;
+}
+
+static inline int
+autoswitch_tracks_key(uint32_t keycode)
+{
+	return lookup_key(keycode) || (keycode >= KEY_1 && keycode <= KEY_EQUAL) || keycode == KEY_BACKSLASH || keycode == KEY_SLASH;
 }
 
 static inline int
@@ -1258,10 +1282,10 @@ autoswitch_excl_add(struct autoswitch_state *as, uint32_t h)
 	if (!h || autoswitch_excl_has(as, h))
 		return 0;
 	if (as->excl_len >= as->excl_cap) {
-		cap = as->excl_cap ? as->excl_cap * 2 : 64;
-		if (cap < as->excl_cap)
+		if (as->excl_cap > SIZE_MAX / 2)
 			return 0;
-		if (cap > (size_t)-1 / sizeof(*next))
+		cap = as->excl_cap ? as->excl_cap * 2 : 64;
+		if (cap > SIZE_MAX / sizeof(*next))
 			return 0;
 		if (!(next = realloc(as->excl, cap * sizeof(*next))))
 			return 0;
@@ -1286,70 +1310,13 @@ autoswitch_excl_remove(struct autoswitch_state *as, uint32_t h)
 	return 0;
 }
 
-static inline void
-autoswitch_free(struct autoswitch_state *as)
-{
-	free(as->excl);
-	as->excl = NULL;
-	as->excl_len = 0;
-	as->excl_cap = 0;
-}
-
-static inline void
-autoswitch_record_revert(struct autoswitch_state *as)
-{
-	uint32_t h;
-
-	if (!as->last_switch.valid || !as->last_switch.token_len)
-		return;
-	h = as_hash_token(as->last_switch.keys, as->last_switch.token_len, as->last_switch.orig_layout);
-	autoswitch_excl_add(as, h);
-}
-
-static inline void
-autoswitch_clear_revert(struct autoswitch_state *as)
-{
-	as->last_switch.valid = 0;
-	as->last_switch.len = 0;
-	as->last_switch.token_len = 0;
-	as->last_switch.tail_len = 0;
-	as->last_switch.tail_spaces = 0;
-	as->last_switch.reverted = 0;
-}
-
-static inline uint32_t
-as_revert_expected_layout(const struct autoswitch_revert *rv)
-{
-	return rv->reverted ? rv->orig_layout : (rv->orig_layout ^ 1);
-}
-
-static inline void
-autoswitch_pop_backspace(struct autoswitch_state *as)
-{
-	as->last_word_len = 0;
-	if (as->last_switch.valid && as->last_switch.tail_len > 0) {
-		as->last_switch.tail_len--;
-		if (as->last_switch.tail[as->last_switch.tail_len].is_space && as->last_switch.tail_spaces > 0)
-			as->last_switch.tail_spaces--;
-	} else if (as->last_switch.valid) {
-		autoswitch_clear_revert(as);
-	}
-	if (as->overflowed)
-		return;
-	if (!as->len || as->keys[as->len - 1].is_space) {
-		autoswitch_reset(as);
-		return;
-	}
-	as->len--;
-}
-
-static inline void
-autoswitch_shift_first_word(struct autoswitch_state *as)
+static void
+shift_first_word(struct autoswitch_state *as)
 {
 	size_t i = 0;
 	size_t rem;
 
-	while (i < as->len && !as->keys[i].is_space)
+	while (i < as->len && !is_space(&as->keys[i]))
 		i++;
 	if (i >= as->len) {
 		autoswitch_reset(as);
@@ -1363,8 +1330,8 @@ autoswitch_shift_first_word(struct autoswitch_state *as)
 	as->word_count = 1;
 }
 
-static inline void
-as_tail_push(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uint8_t upper, uint8_t is_space)
+static void
+tail_push(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uint8_t upper)
 {
 	struct as_key *dst;
 
@@ -1376,53 +1343,10 @@ as_tail_push(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uin
 	dst->keycode = keycode;
 	dst->shifted = shifted;
 	dst->upper = upper;
-	dst->is_space = is_space;
 }
 
-static inline void
-autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uint8_t upper, uint32_t layout)
-{
-	struct as_key *dst;
-
-	if (layout > AS_LAYOUT_RU) {
-		autoswitch_clear_revert(as);
-		as->last_word_len = 0;
-		autoswitch_reset(as);
-		return;
-	}
-	as->last_word_len = 0;
-	if (as->last_switch.valid) {
-		if (layout != as_revert_expected_layout(&as->last_switch))
-			autoswitch_clear_revert(as);
-		else
-			as_tail_push(as, keycode, shifted, upper, 0);
-	}
-	if (as->len > 0 && as->layout != layout)
-		autoswitch_reset(as);
-	if (as->overflowed)
-		return;
-	if (as->len >= AS_MAX_KEYS) {
-		if (as->word_count >= 2)
-			autoswitch_shift_first_word(as);
-		if (as->len >= AS_MAX_KEYS) {
-			autoswitch_reset(as);
-			as->overflowed = 1;
-			return;
-		}
-	}
-	if (!as->len) {
-		as->layout = layout;
-		as->word_count = 1;
-	}
-	dst = &as->keys[as->len++];
-	dst->keycode = keycode;
-	dst->shifted = shifted;
-	dst->upper = upper;
-	dst->is_space = 0;
-}
-
-static inline int
-as_decide_boundary_flip(struct autoswitch_state *as, uint32_t layout, int *excl_hit)
+static int
+decide_boundary_flip(struct autoswitch_state *as, uint32_t layout, int *excl_hit)
 {
 	const struct as_key *w2;
 	size_t sp = 0;
@@ -1434,13 +1358,13 @@ as_decide_boundary_flip(struct autoswitch_state *as, uint32_t layout, int *excl_
 	if (as->word_count < 2) {
 		if (!autoswitch_should_flip(as->keys, as->len, layout))
 			return 0;
-		if (autoswitch_excl_has(as, as_hash_token(as->keys, as->len, layout))) {
+		if (autoswitch_excl_has(as, hash_token(as->keys, as->len, layout))) {
 			*excl_hit = 1;
 			return 0;
 		}
 		return 1;
 	}
-	while (sp < as->len && !as->keys[sp].is_space)
+	while (sp < as->len && !is_space(&as->keys[sp]))
 		sp++;
 	if (sp >= as->len)
 		return 0;
@@ -1448,17 +1372,17 @@ as_decide_boundary_flip(struct autoswitch_state *as, uint32_t layout, int *excl_
 	w2_len = as->len - (sp + 1);
 	if (!w2_len)
 		return 0;
-	w1_excl = autoswitch_excl_has(as, as_hash_token(as->keys, sp, layout));
-	w2_excl = autoswitch_excl_has(as, as_hash_token(w2, w2_len, layout));
-	if (!w1_excl && !w2_excl && !as_word_favors_active(as->keys, sp, layout) && !as_word_favors_active(w2, w2_len, layout) && autoswitch_should_flip(as->keys, as->len, layout)) {
-		if (autoswitch_excl_has(as, as_hash_token(as->keys, as->len, layout))) {
+	w1_excl = autoswitch_excl_has(as, hash_token(as->keys, sp, layout));
+	w2_excl = autoswitch_excl_has(as, hash_token(w2, w2_len, layout));
+	if (!w1_excl && !w2_excl && !word_favors_active(as->keys, sp, layout) && !word_favors_active(w2, w2_len, layout) && autoswitch_should_flip(as->keys, as->len, layout)) {
+		if (autoswitch_excl_has(as, hash_token(as->keys, as->len, layout))) {
 			*excl_hit = 1;
 			return 0;
 		}
 		return 1;
 	}
 	if (autoswitch_should_flip(w2, w2_len, layout)) {
-		autoswitch_shift_first_word(as);
+		shift_first_word(as);
 		if (w2_excl) {
 			*excl_hit = 1;
 			return 0;
@@ -1470,8 +1394,8 @@ as_decide_boundary_flip(struct autoswitch_state *as, uint32_t layout, int *excl_
 	return 0;
 }
 
-static inline void
-as_commit_switch(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
+static void
+commit_switch(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
 {
 	struct autoswitch_revert *rv;
 
@@ -1487,79 +1411,25 @@ as_commit_switch(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t
 	rv->keys[as->len].keycode = boundary_keycode;
 	rv->keys[as->len].shifted = shifted;
 	rv->keys[as->len].upper = 0;
-	rv->keys[as->len].is_space = (boundary_keycode == KEY_SPACE);
-	as->last_word_len = 0;
 	autoswitch_reset(as);
 }
 
-static inline void
-as_save_last_word(struct autoswitch_state *as, uint8_t shifted, uint32_t layout)
-{
-	memcpy(as->last_word, as->keys, as->len * sizeof(as->keys[0]));
-	as->last_word[as->len].keycode = KEY_SPACE;
-	as->last_word[as->len].shifted = shifted;
-	as->last_word[as->len].upper = 0;
-	as->last_word[as->len].is_space = 1;
-	as->last_word_len = as->len + 1;
-	as->last_word_layout = layout;
-}
-
-static inline void
-as_boundary_update_tail(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
+static void
+boundary_update_tail(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
 {
 	if (!as->last_switch.valid)
 		return;
-	if (boundary_keycode == KEY_ENTER || as->last_switch.tail_spaces >= 1 || layout != as_revert_expected_layout(&as->last_switch)) {
+	if (boundary_keycode == KEY_ENTER || as->last_switch.tail_spaces >= 1 || layout != revert_expected_layout(&as->last_switch)) {
 		autoswitch_clear_revert(as);
 		return;
 	}
-	as_tail_push(as, boundary_keycode, shifted, 0, 1);
+	tail_push(as, boundary_keycode, shifted, 0);
 	if (as->last_switch.valid)
 		as->last_switch.tail_spaces++;
 }
 
-static inline int
-autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
-{
-	int do_flip;
-	int excl_hit = 0;
-
-	if (layout > AS_LAYOUT_RU || as->overflowed || !as->len || as->layout != layout) {
-		autoswitch_clear_revert(as);
-		as->last_word_len = 0;
-		autoswitch_reset(as);
-		return 0;
-	}
-	do_flip = as_decide_boundary_flip(as, layout, &excl_hit);
-	if (do_flip) {
-		as_commit_switch(as, boundary_keycode, shifted, layout);
-		return 1;
-	}
-	as_boundary_update_tail(as, boundary_keycode, shifted, layout);
-	if (!excl_hit && boundary_keycode == KEY_SPACE) {
-		if (as->word_count >= 2)
-			autoswitch_shift_first_word(as);
-		if (as->len > 0 && as->len + 1 < AS_MAX_KEYS && !as_word_clearly_valid(as->keys, as->len, layout)) {
-			as->keys[as->len].keycode = KEY_SPACE;
-			as->keys[as->len].shifted = shifted;
-			as->keys[as->len].upper = 0;
-			as->keys[as->len].is_space = 1;
-			as->len++;
-			as->word_count = 2;
-			as->last_word_len = 0;
-			return 0;
-		}
-	}
-	if (boundary_keycode == KEY_SPACE && as->len > 0 && as->len + 1 <= AS_MAX_KEYS)
-		as_save_last_word(as, shifted, layout);
-	else
-		as->last_word_len = 0;
-	autoswitch_reset(as);
-	return 0;
-}
-
-static inline int
-as_f11_toggle_revert(struct autoswitch_state *as, struct autoswitch_f11_op *op)
+static int
+f11_toggle_revert(struct autoswitch_state *as, struct autoswitch_f11_op *op)
 {
 	struct autoswitch_revert *rv;
 	uint32_t h;
@@ -1567,20 +1437,19 @@ as_f11_toggle_revert(struct autoswitch_state *as, struct autoswitch_f11_op *op)
 	rv = &as->last_switch;
 	rv->reverted ^= 1;
 	op->bs_count = rv->len + rv->tail_len;
-	op->target_layout = as_revert_expected_layout(rv);
+	op->target_layout = revert_expected_layout(rv);
 	op->keys = rv->keys;
 	op->len = rv->len;
 	op->tail = rv->tail;
 	op->tail_len = rv->tail_len;
-	h = as_hash_token(rv->keys, rv->token_len, rv->orig_layout);
+	h = hash_token(rv->keys, rv->token_len, rv->orig_layout);
 	op->excl_changed = rv->reverted ? autoswitch_excl_add(as, h) : autoswitch_excl_remove(as, h);
-	as->last_word_len = 0;
 	autoswitch_reset(as);
 	return 1;
 }
 
-static inline size_t
-as_f11_pick_offset(const struct as_key *src, size_t tok_len, uint8_t wc, uint32_t cur_layout)
+static size_t
+f11_pick_offset(const struct as_key *src, size_t tok_len, uint8_t wc, uint32_t cur_layout)
 {
 	struct as_slice_score s12;
 	struct as_slice_score s2;
@@ -1593,13 +1462,13 @@ as_f11_pick_offset(const struct as_key *src, size_t tok_len, uint8_t wc, uint32_
 
 	if (wc < 2)
 		return 0;
-	while (sp < tok_len && !src[sp].is_space)
+	while (sp < tok_len && !is_space(&src[sp]))
 		sp++;
 	if (sp >= tok_len || tok_len <= sp + 1)
 		return 0;
 	w2_len = tok_len - (sp + 1);
-	ok12 = as_score_slice(src, tok_len, cur_layout, &s12);
-	ok2 = as_score_slice(src + sp + 1, w2_len, cur_layout, &s2);
+	ok12 = score_slice(src, tok_len, cur_layout, &s12);
+	ok2 = score_slice(src + sp + 1, w2_len, cur_layout, &s2);
 	d12 = (s12.ru + s12.tri_ru) - (s12.en + s12.tri_en);
 	d2 = (s2.ru + s2.tri_ru) - (s2.en + s2.tri_en);
 	if (cur_layout != AS_LAYOUT_US) {
@@ -1611,8 +1480,8 @@ as_f11_pick_offset(const struct as_key *src, size_t tok_len, uint8_t wc, uint32_
 	return 0;
 }
 
-static inline void
-as_f11_commit_manual(struct autoswitch_state *as, const struct as_key *src, size_t src_len, size_t tok_len, uint32_t cur_layout, struct autoswitch_f11_op *op)
+static void
+f11_commit_manual(struct autoswitch_state *as, const struct as_key *src, size_t src_len, size_t tok_len, uint32_t cur_layout, struct autoswitch_f11_op *op)
 {
 	struct autoswitch_revert *rv;
 	uint32_t h;
@@ -1626,23 +1495,117 @@ as_f11_commit_manual(struct autoswitch_state *as, const struct as_key *src, size
 	rv->orig_layout = cur_layout;
 	rv->tail_len = 0;
 	rv->tail_spaces = 0;
-	h = as_hash_token(rv->keys, rv->token_len, cur_layout);
+	h = hash_token(rv->keys, rv->token_len, cur_layout);
 	op->excl_changed = autoswitch_excl_remove(as, h);
 	op->bs_count = rv->len;
-	op->target_layout = cur_layout ^ 1;
+	op->target_layout = cur_layout ^ 1U;
 	op->keys = rv->keys;
 	op->len = rv->len;
 	op->tail = rv->tail;
 	op->tail_len = 0;
-	as->last_word_len = 0;
 	autoswitch_reset(as);
+}
+
+static inline void
+autoswitch_pop_backspace(struct autoswitch_state *as)
+{
+	if (as->last_switch.valid && as->last_switch.tail_len > 0) {
+		as->last_switch.tail_len--;
+		if (is_space(&as->last_switch.tail[as->last_switch.tail_len]) && as->last_switch.tail_spaces > 0)
+			as->last_switch.tail_spaces--;
+	} else if (as->last_switch.valid) {
+		autoswitch_clear_revert(as);
+	}
+	if (as->overflowed)
+		return;
+	if (!as->word_count || !as->len || is_space(&as->keys[as->len - 1])) {
+		autoswitch_reset(as);
+		return;
+	}
+	as->len--;
+}
+
+static inline void
+autoswitch_push_char(struct autoswitch_state *as, uint32_t keycode, uint8_t shifted, uint8_t upper, uint32_t layout)
+{
+	struct as_key *dst;
+
+	if (layout > AS_LAYOUT_RU) {
+		autoswitch_clear_revert(as);
+		autoswitch_reset(as);
+		return;
+	}
+	if (as->last_switch.valid) {
+		if (layout != revert_expected_layout(&as->last_switch))
+			autoswitch_clear_revert(as);
+		else
+			tail_push(as, keycode, shifted, upper);
+	}
+	if (as->overflowed)
+		return;
+	if (!as->word_count || (as->len > 0 && as->layout != layout))
+		autoswitch_reset(as);
+	if (as->len >= AS_MAX_KEYS) {
+		if (as->word_count >= 2)
+			shift_first_word(as);
+		if (as->len >= AS_MAX_KEYS) {
+			autoswitch_reset(as);
+			as->overflowed = 1;
+			return;
+		}
+	}
+	if (!as->len) {
+		as->layout = layout;
+		as->word_count = 1;
+	}
+	dst = &as->keys[as->len++];
+	dst->keycode = keycode;
+	dst->shifted = shifted;
+	dst->upper = upper;
+}
+
+static inline int
+autoswitch_on_boundary(struct autoswitch_state *as, uint32_t boundary_keycode, uint8_t shifted, uint32_t layout)
+{
+	int excl_hit = 0;
+
+	if (layout > AS_LAYOUT_RU || as->overflowed || !as->word_count || !as->len || as->layout != layout) {
+		autoswitch_clear_revert(as);
+		autoswitch_reset(as);
+		return 0;
+	}
+	if (decide_boundary_flip(as, layout, &excl_hit)) {
+		commit_switch(as, boundary_keycode, shifted, layout);
+		return 1;
+	}
+	boundary_update_tail(as, boundary_keycode, shifted, layout);
+	if (!excl_hit && boundary_keycode == KEY_SPACE) {
+		if (as->word_count >= 2)
+			shift_first_word(as);
+		if (as->len > 0 && as->len + 1 < AS_MAX_KEYS && !word_clearly_valid(as->keys, as->len, layout)) {
+			as->keys[as->len].keycode = KEY_SPACE;
+			as->keys[as->len].shifted = shifted;
+			as->keys[as->len].upper = 0;
+			as->len++;
+			as->word_count = 2;
+			return 0;
+		}
+	}
+	if (boundary_keycode == KEY_SPACE && as->len > 0 && as->len + 1 <= AS_MAX_KEYS) {
+		as->keys[as->len].keycode = KEY_SPACE;
+		as->keys[as->len].shifted = shifted;
+		as->keys[as->len].upper = 0;
+		as->len++;
+		as->word_count = 0;
+	} else {
+		autoswitch_reset(as);
+	}
+	return 0;
 }
 
 static inline int
 autoswitch_f11(struct autoswitch_state *as, uint32_t cur_layout, struct autoswitch_f11_op *op)
 {
-	const struct as_key *src;
-	size_t src_len;
 	size_t tok_len;
 	size_t off;
 	uint8_t wc;
@@ -1650,27 +1613,19 @@ autoswitch_f11(struct autoswitch_state *as, uint32_t cur_layout, struct autoswit
 	if (cur_layout > AS_LAYOUT_RU)
 		return 0;
 	if (as->last_switch.valid) {
-		if (cur_layout == as_revert_expected_layout(&as->last_switch))
-			return as_f11_toggle_revert(as, op);
+		if (cur_layout == revert_expected_layout(&as->last_switch))
+			return f11_toggle_revert(as, op);
 		autoswitch_clear_revert(as);
 	}
-	if (as->len > 0 && as->layout == cur_layout) {
-		src = as->keys;
-		src_len = as->len;
-		wc = as->word_count;
-	} else if (as->last_word_len > 0 && as->last_word_layout == cur_layout) {
-		src = as->last_word;
-		src_len = as->last_word_len;
-		wc = 1;
-	} else {
+	if (!as->len || as->layout != cur_layout)
 		return 0;
-	}
-	tok_len = src_len;
-	if (tok_len > 0 && src[tok_len - 1].is_space)
+	tok_len = as->len;
+	if (is_space(&as->keys[tok_len - 1]))
 		tok_len--;
 	if (!tok_len)
 		return 0;
-	off = as_f11_pick_offset(src, tok_len, wc, cur_layout);
-	as_f11_commit_manual(as, src + off, src_len - off, tok_len - off, cur_layout, op);
+	wc = as->word_count ? as->word_count : 1;
+	off = f11_pick_offset(as->keys, tok_len, wc, cur_layout);
+	f11_commit_manual(as, as->keys + off, as->len - off, tok_len - off, cur_layout, op);
 	return 1;
 }

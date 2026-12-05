@@ -52,11 +52,37 @@ struct slang_stats {
 	int fn_cnt;
 };
 
+struct ascii_kc_entry {
+	unsigned char ch;
+	uint8_t shifted;
+	uint32_t keycode;
+};
+
+static uint32_t
+lookup_ascii_kc(const struct ascii_kc_entry *tab, size_t n, unsigned char c, uint8_t *shifted)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		if (tab[i].ch == c) {
+			*shifted = tab[i].shifted;
+			return tab[i].keycode;
+		}
+	}
+	return 0;
+}
+
 static uint32_t
 en_key_from_ascii(unsigned char c, uint8_t *shifted)
 {
-	static const uint32_t digits[10] = {
-		KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9
+	static const struct ascii_kc_entry sym[] = {
+		{ '0', 0, KEY_0 }, { '1', 0, KEY_1 }, { '2', 0, KEY_2 }, { '3', 0, KEY_3 },
+		{ '4', 0, KEY_4 }, { '5', 0, KEY_5 }, { '6', 0, KEY_6 }, { '7', 0, KEY_7 },
+		{ '8', 0, KEY_8 }, { '9', 0, KEY_9 }, { '-', 0, KEY_MINUS }, { '_', 1, KEY_MINUS },
+		{ '=', 0, KEY_EQUAL }, { '.', 0, KEY_DOT }, { ',', 0, KEY_COMMA }, { '?', 1, KEY_SLASH },
+		{ '!', 1, KEY_1 }, { '\'', 0, KEY_APOSTROPHE }, { '"', 1, KEY_APOSTROPHE },
+		{ ':', 1, KEY_SEMICOLON }, { ';', 0, KEY_SEMICOLON }, { '(', 1, KEY_9 },
+		{ ')', 1, KEY_0 }, { '/', 0, KEY_SLASH }, { ' ', 0, KEY_SPACE }
 	};
 
 	*shifted = 0;
@@ -66,89 +92,25 @@ en_key_from_ascii(unsigned char c, uint8_t *shifted)
 	}
 	if (c >= 'a' && c <= 'z')
 		return en_char_to_kc(c);
-	if (c >= '0' && c <= '9')
-		return digits[c - '0'];
-	switch (c) {
-	case '-': return KEY_MINUS;
-	case '_':
-		*shifted = 1;
-		return KEY_MINUS;
-	case '=': return KEY_EQUAL;
-	case '.': return KEY_DOT;
-	case ',': return KEY_COMMA;
-	case '?':
-		*shifted = 1;
-		return KEY_SLASH;
-	case '!':
-		*shifted = 1;
-		return KEY_1;
-	case '\'': return KEY_APOSTROPHE;
-	case '"':
-		*shifted = 1;
-		return KEY_APOSTROPHE;
-	case ':':
-		*shifted = 1;
-		return KEY_SEMICOLON;
-	case ';': return KEY_SEMICOLON;
-	case '(':
-		*shifted = 1;
-		return KEY_9;
-	case ')':
-		*shifted = 1;
-		return KEY_0;
-	case '/': return KEY_SLASH;
-	case ' ': return KEY_SPACE;
-	default:
-		return 0;
-	}
-}
-
-static uint32_t
-ru_ascii_punct(unsigned char c, uint8_t *shifted)
-{
-	switch (c) {
-	case ' ': return KEY_SPACE;
-	case '.': return KEY_SLASH;
-	case ',':
-		*shifted = 1;
-		return KEY_SLASH;
-	case '?':
-		*shifted = 1;
-		return KEY_7;
-	case '!':
-		*shifted = 1;
-		return KEY_1;
-	case '-': return KEY_MINUS;
-	case '"':
-		*shifted = 1;
-		return KEY_2;
-	case ':':
-		*shifted = 1;
-		return KEY_6;
-	case ';':
-		*shifted = 1;
-		return KEY_4;
-	case '(':
-		*shifted = 1;
-		return KEY_9;
-	case ')':
-		*shifted = 1;
-		return KEY_0;
-	default:
-		return 0;
-	}
+	return lookup_ascii_kc(sym, sizeof(sym) / sizeof(sym[0]), c, shifted);
 }
 
 static uint32_t
 ru_key_from_utf8(const unsigned char *p, size_t *adv, uint8_t *shifted)
 {
+	static const struct ascii_kc_entry sym[] = {
+		{ ' ', 0, KEY_SPACE }, { '.', 0, KEY_SLASH }, { ',', 1, KEY_SLASH },
+		{ '?', 1, KEY_7 }, { '!', 1, KEY_1 }, { '-', 0, KEY_MINUS },
+		{ '"', 1, KEY_2 }, { ':', 1, KEY_6 }, { ';', 1, KEY_4 },
+		{ '(', 1, KEY_9 }, { ')', 1, KEY_0 }
+	};
 	unsigned char lo[2];
 	uint32_t cp;
 
 	*shifted = 0;
 	if (p[0] < 0x80) {
 		*adv = 1;
-		return ru_ascii_punct(p[0], shifted);
+		return lookup_ascii_kc(sym, sizeof(sym) / sizeof(sym[0]), p[0], shifted);
 	}
 	if ((p[0] & 0xE0) == 0xC0 && p[1]) {
 		cp = ((uint32_t)(p[0] & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
@@ -193,7 +155,6 @@ encode_slang(const char *w, int is_ru, struct as_key *out)
 		out[n].keycode = kc;
 		out[n].shifted = sh;
 		out[n].upper = sh;
-		out[n].is_space = 0;
 		n++;
 	}
 	return n;
@@ -241,8 +202,7 @@ bench_zipf(const char *path, int is_ru)
 	double wt;
 	struct zipf_stats st;
 
-	fp = fopen(path, "r");
-	if (!fp) {
+	if (!(fp = fopen(path, "r"))) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}
@@ -313,16 +273,16 @@ sent_run_pass(struct sent_stats *st, const char *line, size_t llen, int is_ru, i
 	}
 	if (p.cur_wk > 0)
 		sent_on_boundary(st, &p, KEY_ENTER, 0);
-	if (pass) {
-		if (!p.rec_at)
-			st->unrec++;
-		else if (p.rec_at == 1)
-			st->w1++;
-		else if (p.rec_at == 2)
-			st->w2++;
-		else
-			st->w3p++;
-	}
+	if (!pass)
+		return;
+	if (!p.rec_at)
+		st->unrec++;
+	else if (p.rec_at == 1)
+		st->w1++;
+	else if (p.rec_at == 2)
+		st->w2++;
+	else
+		st->w3p++;
 }
 
 static void
@@ -334,8 +294,7 @@ bench_sentences(const char *path, int is_ru)
 	size_t llen;
 	int pass;
 
-	fp = fopen(path, "r");
-	if (!fp) {
+	if (!(fp = fopen(path, "r"))) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}
@@ -374,11 +333,9 @@ sim_line_flips(const char *phrase, int is_ru, uint32_t layout)
 		}
 		if (!kc)
 			return -1;
-		if (kc != KEY_SPACE) {
+		if (kc != KEY_SPACE)
 			autoswitch_push_char(&as, kc, sh, sh, layout);
-			continue;
-		}
-		if (autoswitch_on_boundary(&as, kc, sh, layout))
+		else if (autoswitch_on_boundary(&as, kc, sh, layout))
 			return 1;
 	}
 	return autoswitch_on_boundary(&as, KEY_ENTER, 0, layout);
@@ -417,8 +374,7 @@ bench_slang(const char *path)
 	struct slang_stats st;
 	size_t llen;
 
-	fp = fopen(path, "r");
-	if (!fp) {
+	if (!(fp = fopen(path, "r"))) {
 		fprintf(stderr, "cannot open %s\n", path);
 		return;
 	}

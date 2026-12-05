@@ -12,30 +12,6 @@
 static char en[1000][64];
 static char ru[1000][64];
 
-static int
-load_words(const char *path, char words[1000][64])
-{
-	FILE *fp;
-	char buf[128];
-	int n = 0;
-	size_t len;
-
-	fp = fopen(path, "r");
-	if (!fp)
-		return 0;
-	while (n < 1000 && fgets(buf, sizeof(buf), fp)) {
-		len = strlen(buf);
-		while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-			buf[--len] = '\0';
-		if (len > 0 && len < 63) {
-			strcpy(words[n], buf);
-			n++;
-		}
-	}
-	fclose(fp);
-	return n;
-}
-
 static void
 run_single(const char *label, char words[1000][64], int n, int is_ru, uint32_t layout, int expected)
 {
@@ -91,7 +67,6 @@ run_pairs(const char *label, char words[1000][64], int n, int is_ru, uint32_t la
 		keys[l1].keycode = KEY_SPACE;
 		keys[l1].shifted = 0;
 		keys[l1].upper = 0;
-		keys[l1].is_space = 1;
 		l2 = encode_word(words[i + 1], is_ru, keys + l1 + 1);
 		if (!l2)
 			continue;

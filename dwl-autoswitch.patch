@@ -1,7 +1,8 @@
 diff --git a/Makefile b/Makefile
+index 8304245..e99c8ba 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -17,7 +17,7 @@
+@@ -17,7 +17,7 @@ DWLCFLAGS = `$(PKG_CONFIG) --cflags $(PKGS)` $(WLR_INCS) $(DWLCPPFLAGS) $(DWLDEV
  LDLIBS    = `$(PKG_CONFIG) --libs $(PKGS)` $(WLR_LIBS) -lm $(LIBS)
  
  all: dwl
@@ -11,17 +12,10 @@ diff --git a/Makefile b/Makefile
  	pointer-constraints-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h \
  	wlr-output-power-management-unstable-v1-protocol.h xdg-shell-protocol.h
 diff --git a/dwl.c b/dwl.c
+index c042f0a..08b81f3 100644
 --- a/dwl.c
 +++ b/dwl.c
-@@ -9,6 +9,7 @@
- #include <signal.h>
- #include <stdio.h>
- #include <stdlib.h>
-+#include <sys/stat.h>
- #include <sys/wait.h>
- #include <time.h>
- #include <unistd.h>
-@@ -354,6 +355,7 @@
+@@ -354,6 +354,7 @@ static void requeststartdrag(struct wl_listener *listener, void *data);
  static void requestmonstate(struct wl_listener *listener, void *data);
  static void requestmove(struct wl_listener *listener, void *data);
  static void resize(Client *c, struct wlr_box geo, int interact);
@@ -29,64 +23,75 @@ diff --git a/dwl.c b/dwl.c
  static void run(char *startup_cmd);
  static void setcursor(struct wl_listener *listener, void *data);
  static void setcursorshape(struct wl_listener *listener, void *data);
-@@ -518,6 +520,9 @@
+@@ -518,7 +519,20 @@ static struct wlr_xwayland *xwayland;
  
  #include "ime.h"
  
++#include <sys/stat.h>
 +#include "autoswitch.h"
 +#include "dwl_autoswitch.h"
 +
  /* function implementations */
++void
++revertautoswitch(const Arg *arg)
++{
++	(void)arg;
++	if (locked || !kb_group || !kb_group->wlr_group)
++		return;
++	dwl_autoswitch_revert(seat, &kb_group->wlr_group->keyboard);
++}
++
  void
  applybounds(Client *c, struct wlr_box *bbox)
-@@ -761,6 +766,8 @@
+ {
+@@ -774,6 +788,8 @@ buttonpress(struct wl_listener *listener, void *data)
  		if (locked)
  			break;
  
-+		autoswitch_reset_all();
++		dwl_autoswitch_reset();
 +
  		/* Change focus if the button was _pressed_ over a client
  		   or a layer surface with on-demand keyboard interactivity */
  		xytonode(cursor->x, cursor->y, NULL, &c, &l, NULL, NULL);
-@@ -857,6 +864,7 @@
+@@ -870,6 +886,7 @@ cleanup(void)
  	char **name;
  
  	cleanuplisteners();
-+	autoswitch_free(&autoswitch);
++	dwl_autoswitch_free();
  #ifdef XWAYLAND
  	wlr_xwayland_destroy(xwayland);
  	xwayland = NULL;
-@@ -1159,6 +1167,7 @@
+@@ -1172,6 +1189,7 @@ createkeyboard(struct wlr_keyboard *keyboard)
  
  	/* Add the new keyboard to the group */
  	wlr_keyboard_group_add_keyboard(kb_group->wlr_group, keyboard);
-+	autoswitch_add_kb(keyboard);
++	dwl_autoswitch_add_kb(keyboard);
  }
  
  KeyboardGroup *
-@@ -1702,6 +1711,8 @@
+@@ -1715,6 +1733,8 @@ focusclient(Client *c, LayerSurface *l, int lift)
  	if (c && client_surface(c) == old)
  		return;
  
-+	autoswitch_reset_all();
++	dwl_autoswitch_reset();
 +
  	if ((old_client_type = toplevel_from_wlr_surface(old, &old_c, &old_l)) == XDGShell) {
  		struct wlr_xdg_popup *popup, *tmp;
  		wl_list_for_each_safe(popup, tmp, &old_c->surface.xdg->popups, link)
-@@ -1995,6 +2006,8 @@
+@@ -2008,6 +2028,8 @@ keypress(struct wl_listener *listener, void *data)
  
  	if (input_method_keyboard_grab_forward_key(group, event))
  		return;
-+	if (autoswitch_handle_key(group, event))
++	if (dwl_autoswitch_handle_key(seat, &group->wlr_group->keyboard, group->mods, event))
 +		return;
  	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
  	/* Pass unhandled keycodes along to the client. */
  	wlr_seat_keyboard_notify_key(seat, event->time_msec,
-@@ -3017,6 +3030,7 @@
+@@ -3030,6 +3052,7 @@ setup(void)
  	 * backend. */
  	wl_list_init(&mons);
  	wl_signal_add(&backend->events.new_output, &new_output);
-+	autoswitch_init_excl();
++	dwl_autoswitch_init();
  
  	/* Set up our client lists, the xdg-shell and the layer-shell. The xdg-shell is a
  	 * Wayland protocol which is used for application windows. For more

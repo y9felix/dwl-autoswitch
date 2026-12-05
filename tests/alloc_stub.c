@@ -4,16 +4,10 @@
 
 #include "alloc_stub.h"
 
-static int fail_realloc;
-
-void
-set_fail_realloc(int val)
-{
-	fail_realloc = val;
-}
+int fail_realloc;
 
 void *
-test_realloc(void *ptr, size_t size)
+stub_realloc(void *ptr, size_t size)
 {
 	if (fail_realloc)
 		return NULL;
