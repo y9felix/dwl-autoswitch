@@ -9,6 +9,28 @@
 #include "autoswitch.h"
 #include "words_common.h"
 
+struct scr_stats {
+	int total_words;
+	int wrong_words;
+	int en_total;
+	int ru_total;
+	int en_wrong;
+	int ru_wrong;
+	int switches;
+	int shown;
+};
+
+struct scr_sent {
+	struct autoswitch_state as;
+	uint32_t layout;
+	int prev_wrong;
+	int prev_is_ru;
+	char prev_word[64];
+};
+
+static char en[1000][64];
+static char ru[1000][64];
+
 static int
 load_words(const char *path, char words[1000][64])
 {
@@ -32,28 +54,6 @@ load_words(const char *path, char words[1000][64])
 	fclose(fp);
 	return n;
 }
-
-static char en[1000][64];
-static char ru[1000][64];
-
-struct scr_stats {
-	int total_words;
-	int wrong_words;
-	int en_total;
-	int ru_total;
-	int en_wrong;
-	int ru_wrong;
-	int switches;
-	int shown;
-};
-
-struct scr_sent {
-	struct autoswitch_state as;
-	uint32_t layout;
-	int prev_wrong;
-	int prev_is_ru;
-	char prev_word[64];
-};
 
 static void
 adjust_wrong(struct scr_stats *st, int is_ru, int delta)

@@ -8,115 +8,63 @@
 
 #include "autoswitch.h"
 
+struct flip_case {
+	const char *s;
+	uint32_t layout;
+	int expected;
+};
+
+struct sim_screen {
+	char buf[1024];
+	size_t len;
+	uint32_t layout;
+	uint8_t caps;
+	struct autoswitch_state as;
+	int switches;
+};
+
+struct char_kc {
+	uint32_t kc;
+	char ch;
+	uint8_t sh;
+};
+
 static uint32_t
 char_to_keycode(char c, uint8_t *shifted)
 {
+	static const struct char_kc map[] = {
+		{ KEY_Q, 'q', 0 }, { KEY_W, 'w', 0 }, { KEY_E, 'e', 0 }, { KEY_R, 'r', 0 },
+		{ KEY_T, 't', 0 }, { KEY_Y, 'y', 0 }, { KEY_U, 'u', 0 }, { KEY_I, 'i', 0 },
+		{ KEY_O, 'o', 0 }, { KEY_P, 'p', 0 }, { KEY_LEFTBRACE, '[', 0 }, { KEY_RIGHTBRACE, ']', 0 },
+		{ KEY_A, 'a', 0 }, { KEY_S, 's', 0 }, { KEY_D, 'd', 0 }, { KEY_F, 'f', 0 },
+		{ KEY_G, 'g', 0 }, { KEY_H, 'h', 0 }, { KEY_J, 'j', 0 }, { KEY_K, 'k', 0 },
+		{ KEY_L, 'l', 0 }, { KEY_SEMICOLON, ';', 0 }, { KEY_APOSTROPHE, '\'', 0 }, { KEY_GRAVE, '`', 0 },
+		{ KEY_Z, 'z', 0 }, { KEY_X, 'x', 0 }, { KEY_C, 'c', 0 }, { KEY_V, 'v', 0 },
+		{ KEY_B, 'b', 0 }, { KEY_N, 'n', 0 }, { KEY_M, 'm', 0 }, { KEY_COMMA, ',', 0 },
+		{ KEY_DOT, '.', 0 }, { KEY_SLASH, '/', 0 }, { KEY_MINUS, '-', 0 }, { KEY_EQUAL, '=', 0 },
+		{ KEY_MINUS, '_', 1 }, { KEY_LEFTBRACE, '{', 1 }, { KEY_RIGHTBRACE, '}', 1 }, { KEY_SEMICOLON, ':', 1 },
+		{ KEY_APOSTROPHE, '"', 1 }, { KEY_GRAVE, '~', 1 }, { KEY_COMMA, '<', 1 }, { KEY_DOT, '>', 1 },
+		{ KEY_SLASH, '?', 1 }, { KEY_EQUAL, '+', 1 }, { KEY_BACKSLASH, '|', 1 }, { KEY_BACKSLASH, '\\', 0 },
+		{ KEY_8, '*', 1 }, { KEY_9, '(', 1 }, { KEY_0, ')', 1 }, { KEY_2, '@', 1 },
+		{ KEY_1, '!', 1 }, { KEY_7, '&', 1 }, { KEY_0, '0', 0 }, { KEY_1, '1', 0 },
+		{ KEY_2, '2', 0 }, { KEY_3, '3', 0 }, { KEY_4, '4', 0 }, { KEY_5, '5', 0 },
+		{ KEY_6, '6', 0 }, { KEY_7, '7', 0 }, { KEY_SPACE, ' ', 0 }, { KEY_ENTER, '\n', 0 }
+	};
+	size_t i;
+
 	*shifted = 0;
 	if (c >= 'A' && c <= 'Z') {
 		*shifted = 1;
 		c = (char)(c - 'A' + 'a');
 	}
-	switch (c) {
-	case 'q': return KEY_Q;
-	case 'w': return KEY_W;
-	case 'e': return KEY_E;
-	case 'r': return KEY_R;
-	case 't': return KEY_T;
-	case 'y': return KEY_Y;
-	case 'u': return KEY_U;
-	case 'i': return KEY_I;
-	case 'o': return KEY_O;
-	case 'p': return KEY_P;
-	case '[': return KEY_LEFTBRACE;
-	case ']': return KEY_RIGHTBRACE;
-	case 'a': return KEY_A;
-	case 's': return KEY_S;
-	case 'd': return KEY_D;
-	case 'f': return KEY_F;
-	case 'g': return KEY_G;
-	case 'h': return KEY_H;
-	case 'j': return KEY_J;
-	case 'k': return KEY_K;
-	case 'l': return KEY_L;
-	case ';': return KEY_SEMICOLON;
-	case '\'': return KEY_APOSTROPHE;
-	case '`': return KEY_GRAVE;
-	case 'z': return KEY_Z;
-	case 'x': return KEY_X;
-	case 'c': return KEY_C;
-	case 'v': return KEY_V;
-	case 'b': return KEY_B;
-	case 'n': return KEY_N;
-	case 'm': return KEY_M;
-	case ',': return KEY_COMMA;
-	case '.': return KEY_DOT;
-	case '/': return KEY_SLASH;
-	case '-': return KEY_MINUS;
-	case '=': return KEY_EQUAL;
-	case '_':
-		*shifted = 1;
-		return KEY_MINUS;
-	case '{':
-		*shifted = 1;
-		return KEY_LEFTBRACE;
-	case '}':
-		*shifted = 1;
-		return KEY_RIGHTBRACE;
-	case ':':
-		*shifted = 1;
-		return KEY_SEMICOLON;
-	case '"':
-		*shifted = 1;
-		return KEY_APOSTROPHE;
-	case '~':
-		*shifted = 1;
-		return KEY_GRAVE;
-	case '<':
-		*shifted = 1;
-		return KEY_COMMA;
-	case '>':
-		*shifted = 1;
-		return KEY_DOT;
-	case '?':
-		*shifted = 1;
-		return KEY_SLASH;
-	case '+':
-		*shifted = 1;
-		return KEY_EQUAL;
-	case '|':
-		*shifted = 1;
-		return KEY_BACKSLASH;
-	case '\\': return KEY_BACKSLASH;
-	case '*':
-		*shifted = 1;
-		return KEY_8;
-	case '(':
-		*shifted = 1;
-		return KEY_9;
-	case ')':
-		*shifted = 1;
-		return KEY_0;
-	case '@':
-		*shifted = 1;
-		return KEY_2;
-	case '!':
-		*shifted = 1;
-		return KEY_1;
-	case '&':
-		*shifted = 1;
-		return KEY_7;
-	case '0': return KEY_0;
-	case '1': return KEY_1;
-	case '2': return KEY_2;
-	case '3': return KEY_3;
-	case '4': return KEY_4;
-	case '5': return KEY_5;
-	case '6': return KEY_6;
-	case '7': return KEY_7;
-	case ' ': return KEY_SPACE;
-	case '\n': return KEY_ENTER;
-	default: return 0;
+	for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+		if (map[i].ch != c)
+			continue;
+		if (map[i].sh)
+			*shifted = 1;
+		return map[i].kc;
 	}
+	return 0;
 }
 
 static size_t
@@ -137,12 +85,6 @@ build_keys(const char *s, struct as_key *out)
 	}
 	return n;
 }
-
-struct flip_case {
-	const char *s;
-	uint32_t layout;
-	int expected;
-};
 
 static void
 check_flip(const char *s, uint32_t layout, int expected)
@@ -403,15 +345,6 @@ test_sm_revert_and_overflow(void)
 	autoswitch_free(&as);
 }
 
-struct sim_screen {
-	char buf[1024];
-	size_t len;
-	uint32_t layout;
-	uint8_t caps;
-	struct autoswitch_state as;
-	int switches;
-};
-
 static void
 sim_init(struct sim_screen *s, uint32_t layout)
 {
@@ -449,41 +382,39 @@ sim_pop_cp(struct sim_screen *s)
 }
 
 static uint32_t
-sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
+sim_kc_to_cp_ru(uint32_t kc, uint8_t shifted, uint8_t caps, const struct as_keymap_entry *ent)
 {
-	const struct as_keymap_entry *ent;
 	uint8_t upper;
 
-	if (kc == KEY_SPACE)
-		return ' ';
-	if (kc == KEY_ENTER)
-		return '\n';
-
-	ent = as_lookup_key(kc);
-	if (layout == AS_LAYOUT_RU) {
-		if (ent && ent->ru >= 0) {
-			upper = (uint8_t)(shifted ^ caps);
-			if (ent->ru == 32)
-				return upper ? 0x0401U : 0x0451U;
-			return (uint32_t)(upper ? 0x0410U : 0x0430U) + (uint32_t)ent->ru;
-		}
-		if (kc == KEY_SLASH)
-			return shifted ? ',' : '.';
-		switch (kc) {
-		case KEY_MINUS: return shifted ? '_' : '-';
-		case KEY_1: return shifted ? '!' : '1';
-		case KEY_2: return shifted ? '"' : '2';
-		case KEY_3: return shifted ? '#' : '3';
-		case KEY_4: return shifted ? ';' : '4';
-		case KEY_5: return shifted ? '%' : '5';
-		case KEY_6: return shifted ? ':' : '6';
-		case KEY_7: return shifted ? '?' : '7';
-		case KEY_8: return shifted ? '*' : '8';
-		case KEY_9: return shifted ? '(' : '9';
-		case KEY_0: return shifted ? ')' : '0';
-		default: return 0;
-		}
+	if (ent && ent->ru >= 0) {
+		upper = (uint8_t)(shifted ^ caps);
+		if (ent->ru == 32)
+			return upper ? 0x0401U : 0x0451U;
+		return (uint32_t)(upper ? 0x0410U : 0x0430U) + (uint32_t)ent->ru;
 	}
+	if (kc == KEY_SLASH)
+		return shifted ? ',' : '.';
+	switch (kc) {
+	case KEY_MINUS: return shifted ? '_' : '-';
+	case KEY_1: return shifted ? '!' : '1';
+	case KEY_2: return shifted ? '"' : '2';
+	case KEY_3: return shifted ? '#' : '3';
+	case KEY_4: return shifted ? ';' : '4';
+	case KEY_5: return shifted ? '%' : '5';
+	case KEY_6: return shifted ? ':' : '6';
+	case KEY_7: return shifted ? '?' : '7';
+	case KEY_8: return shifted ? '*' : '8';
+	case KEY_9: return shifted ? '(' : '9';
+	case KEY_0: return shifted ? ')' : '0';
+	default:
+		return 0;
+	}
+}
+
+static uint32_t
+sim_kc_to_cp_en(uint32_t kc, uint8_t shifted, uint8_t caps, const struct as_keymap_entry *ent)
+{
+	uint8_t upper;
 
 	if (ent && ent->en >= 0) {
 		upper = (uint8_t)(shifted ^ caps);
@@ -511,14 +442,46 @@ sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
 	case KEY_7: return shifted ? '&' : '7';
 	case KEY_8: return shifted ? '*' : '8';
 	case KEY_9: return shifted ? '(' : '9';
-	default: return 0;
+	default:
+		return 0;
 	}
+}
+
+static uint32_t
+sim_kc_to_cp(uint32_t kc, uint8_t shifted, uint8_t caps, uint32_t layout)
+{
+	const struct as_keymap_entry *ent;
+
+	if (kc == KEY_SPACE)
+		return ' ';
+	if (kc == KEY_ENTER)
+		return '\n';
+	ent = as_lookup_key(kc);
+	if (layout == AS_LAYOUT_RU)
+		return sim_kc_to_cp_ru(kc, shifted, caps, ent);
+	return sim_kc_to_cp_en(kc, shifted, caps, ent);
+}
+
+static void
+sim_boundary(struct sim_screen *s, uint32_t kc, uint8_t shifted)
+{
+	size_t i;
+
+	if (!autoswitch_on_boundary(&s->as, kc, shifted, s->layout)) {
+		sim_append_cp(s, sim_kc_to_cp(kc, shifted, s->caps, s->layout));
+		return;
+	}
+	for (i = 0; i + 1 < s->as.last_switch.len; i++)
+		sim_pop_cp(s);
+	s->layout ^= 1;
+	s->switches++;
+	for (i = 0; i < s->as.last_switch.len; i++)
+		sim_append_cp(s, sim_kc_to_cp(s->as.last_switch.keys[i].keycode, s->as.last_switch.keys[i].shifted, s->caps, s->layout));
 }
 
 static void
 sim_press(struct sim_screen *s, uint32_t kc, uint8_t shifted)
 {
-	size_t i;
 	uint8_t upper;
 
 	if (kc == KEY_BACKSPACE) {
@@ -527,16 +490,7 @@ sim_press(struct sim_screen *s, uint32_t kc, uint8_t shifted)
 		return;
 	}
 	if (kc == KEY_SPACE || kc == KEY_ENTER) {
-		if (autoswitch_on_boundary(&s->as, kc, shifted, s->layout)) {
-			for (i = 0; i + 1 < s->as.last_switch.len; i++)
-				sim_pop_cp(s);
-			s->layout ^= 1;
-			s->switches++;
-			for (i = 0; i < s->as.last_switch.len; i++)
-				sim_append_cp(s, sim_kc_to_cp(s->as.last_switch.keys[i].keycode, s->as.last_switch.keys[i].shifted, s->caps, s->layout));
-			return;
-		}
-		sim_append_cp(s, sim_kc_to_cp(kc, shifted, s->caps, s->layout));
+		sim_boundary(s, kc, shifted);
 		return;
 	}
 	if (as_lookup_key(kc) || (kc >= KEY_1 && kc <= KEY_EQUAL) || kc == KEY_BACKSLASH || kc == KEY_SLASH) {
@@ -844,6 +798,26 @@ test_punctuation_and_excl(void)
 }
 
 static void
+test_excl_quote_prefix(void)
+{
+	struct sim_screen s;
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "\"nj ");
+	if (strcmp(s.buf, "Это ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: '\"nj' setup failed: '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	sim_type_keys(&s, "nj ");
+	if (strcmp(s.buf, "\"nj то ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: excluding '\"nj' should not exclude 'nj': '%s'\n", s.buf);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+}
+
+static void
 test_excl_two_word_bypass(void)
 {
 	struct sim_screen s;
@@ -888,20 +862,7 @@ test_excl_two_word_bypass(void)
 		exit(1);
 	}
 	autoswitch_free(&s.as);
-
-	sim_init(&s, AS_LAYOUT_US);
-	sim_type_keys(&s, "\"nj ");
-	if (strcmp(s.buf, "Это ") || s.layout != AS_LAYOUT_RU) {
-		fprintf(stderr, "FAIL: '\"nj' setup failed: '%s'\n", s.buf);
-		exit(1);
-	}
-	sim_f11(&s);
-	sim_type_keys(&s, "nj ");
-	if (strcmp(s.buf, "\"nj то ") || s.layout != AS_LAYOUT_RU) {
-		fprintf(stderr, "FAIL: excluding '\"nj' should not exclude 'nj': '%s'\n", s.buf);
-		exit(1);
-	}
-	autoswitch_free(&s.as);
+	test_excl_quote_prefix();
 }
 
 static void

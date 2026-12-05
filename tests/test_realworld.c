@@ -9,9 +9,56 @@
 #include "autoswitch.h"
 #include "words_common.h"
 
+struct zipf_stats {
+	double tot_w;
+	double tot_w2;
+	double tot_w3;
+	double fp_w;
+	double fn_w;
+	double fn_w2;
+	double fn_w3;
+	int tot_n;
+	int fp_n;
+	int fn_n;
+};
+
+struct sent_stats {
+	int total;
+	int right_fp;
+	int w1;
+	int w2;
+	int w3p;
+	int unrec;
+	int post_fp;
+	int sent_words;
+	int sent_ok;
+};
+
+struct sent_pass {
+	struct autoswitch_state as;
+	uint32_t cur_l;
+	uint32_t true_l;
+	size_t cur_wk;
+	int word_idx;
+	int rec_at;
+	int pass;
+	int prev_ok;
+};
+
+struct slang_stats {
+	int tot;
+	int fp_cnt;
+	int fn_tot;
+	int fn_cnt;
+};
+
 static uint32_t
 en_key_from_ascii(unsigned char c, uint8_t *shifted)
 {
+	static const uint32_t digits[10] = {
+		KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9
+	};
+
 	*shifted = 0;
 	if (c >= 'A' && c <= 'Z') {
 		*shifted = 1;
@@ -19,17 +66,9 @@ en_key_from_ascii(unsigned char c, uint8_t *shifted)
 	}
 	if (c >= 'a' && c <= 'z')
 		return en_char_to_kc(c);
+	if (c >= '0' && c <= '9')
+		return digits[c - '0'];
 	switch (c) {
-	case '0': return KEY_0;
-	case '1': return KEY_1;
-	case '2': return KEY_2;
-	case '3': return KEY_3;
-	case '4': return KEY_4;
-	case '5': return KEY_5;
-	case '6': return KEY_6;
-	case '7': return KEY_7;
-	case '8': return KEY_8;
-	case '9': return KEY_9;
 	case '-': return KEY_MINUS;
 	case '_':
 		*shifted = 1;
@@ -59,7 +98,44 @@ en_key_from_ascii(unsigned char c, uint8_t *shifted)
 		return KEY_0;
 	case '/': return KEY_SLASH;
 	case ' ': return KEY_SPACE;
-	default: return 0;
+	default:
+		return 0;
+	}
+}
+
+static uint32_t
+ru_ascii_punct(unsigned char c, uint8_t *shifted)
+{
+	switch (c) {
+	case ' ': return KEY_SPACE;
+	case '.': return KEY_SLASH;
+	case ',':
+		*shifted = 1;
+		return KEY_SLASH;
+	case '?':
+		*shifted = 1;
+		return KEY_7;
+	case '!':
+		*shifted = 1;
+		return KEY_1;
+	case '-': return KEY_MINUS;
+	case '"':
+		*shifted = 1;
+		return KEY_2;
+	case ':':
+		*shifted = 1;
+		return KEY_6;
+	case ';':
+		*shifted = 1;
+		return KEY_4;
+	case '(':
+		*shifted = 1;
+		return KEY_9;
+	case ')':
+		*shifted = 1;
+		return KEY_0;
+	default:
+		return 0;
 	}
 }
 
@@ -72,36 +148,7 @@ ru_key_from_utf8(const unsigned char *p, size_t *adv, uint8_t *shifted)
 	*shifted = 0;
 	if (p[0] < 0x80) {
 		*adv = 1;
-		switch (p[0]) {
-		case ' ': return KEY_SPACE;
-		case '.': return KEY_SLASH;
-		case ',':
-			*shifted = 1;
-			return KEY_SLASH;
-		case '?':
-			*shifted = 1;
-			return KEY_7;
-		case '!':
-			*shifted = 1;
-			return KEY_1;
-		case '-': return KEY_MINUS;
-		case '"':
-			*shifted = 1;
-			return KEY_2;
-		case ':':
-			*shifted = 1;
-			return KEY_6;
-		case ';':
-			*shifted = 1;
-			return KEY_4;
-		case '(':
-			*shifted = 1;
-			return KEY_9;
-		case ')':
-			*shifted = 1;
-			return KEY_0;
-		default: return 0;
-		}
+		return ru_ascii_punct(p[0], shifted);
 	}
 	if ((p[0] & 0xE0) == 0xC0 && p[1]) {
 		cp = ((uint32_t)(p[0] & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
@@ -151,19 +198,6 @@ encode_slang(const char *w, int is_ru, struct as_key *out)
 	}
 	return n;
 }
-
-struct zipf_stats {
-	double tot_w;
-	double tot_w2;
-	double tot_w3;
-	double fp_w;
-	double fn_w;
-	double fn_w2;
-	double fn_w3;
-	int tot_n;
-	int fp_n;
-	int fn_n;
-};
 
 static void
 zipf_eval_word(struct zipf_stats *st, const char *word, double wt, int is_ru)
@@ -221,29 +255,6 @@ bench_zipf(const char *path, int is_ru)
 	fclose(fp);
 	printf("  %s (n=%d): FP=%.2f%% (%d/%d) [Zipf %.2f%%], FN=%.2f%% [Zipf all=%.2f%%, len>=2=%.2f%%, len>=3=%.2f%%]\n", is_ru ? "RU" : "EN", st.tot_n, 100.0 * st.fp_n / st.tot_n, st.fp_n, st.tot_n, 100.0 * st.fp_w / st.tot_w, 100.0 * st.fn_n / st.tot_n, 100.0 * st.fn_w / st.tot_w, 100.0 * st.fn_w2 / st.tot_w2, 100.0 * st.fn_w3 / st.tot_w3);
 }
-
-struct sent_stats {
-	int total;
-	int right_fp;
-	int w1;
-	int w2;
-	int w3p;
-	int unrec;
-	int post_fp;
-	int sent_words;
-	int sent_ok;
-};
-
-struct sent_pass {
-	struct autoswitch_state as;
-	uint32_t cur_l;
-	uint32_t true_l;
-	size_t cur_wk;
-	int word_idx;
-	int rec_at;
-	int pass;
-	int prev_ok;
-};
 
 static void
 sent_on_boundary(struct sent_stats *st, struct sent_pass *p, uint32_t kc, uint8_t sh)
@@ -363,22 +374,15 @@ sim_line_flips(const char *phrase, int is_ru, uint32_t layout)
 		}
 		if (!kc)
 			return -1;
-		if (kc == KEY_SPACE) {
-			if (autoswitch_on_boundary(&as, kc, sh, layout))
-				return 1;
-		} else {
+		if (kc != KEY_SPACE) {
 			autoswitch_push_char(&as, kc, sh, sh, layout);
+			continue;
 		}
+		if (autoswitch_on_boundary(&as, kc, sh, layout))
+			return 1;
 	}
 	return autoswitch_on_boundary(&as, KEY_ENTER, 0, layout);
 }
-
-struct slang_stats {
-	int tot;
-	int fp_cnt;
-	int fn_tot;
-	int fn_cnt;
-};
 
 static void
 slang_eval_line(struct slang_stats *st, const char *tok, int is_ru)
@@ -395,14 +399,14 @@ slang_eval_line(struct slang_stats *st, const char *tok, int is_ru)
 		st->fp_cnt++;
 		printf("    slang FP: '%s' (%s)\n", tok, is_ru ? "RU" : "EN");
 	}
-	if (!strchr(tok, ' ') && strlen(tok) >= 3) {
-		klen = encode_slang(tok, is_ru, keys);
-		if (klen >= 3) {
-			st->fn_tot++;
-			if (!autoswitch_should_flip(keys, klen, is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU))
-				st->fn_cnt++;
-		}
-	}
+	if (strchr(tok, ' ') || strlen(tok) < 3)
+		return;
+	klen = encode_slang(tok, is_ru, keys);
+	if (klen < 3)
+		return;
+	st->fn_tot++;
+	if (!autoswitch_should_flip(keys, klen, is_ru ? AS_LAYOUT_US : AS_LAYOUT_RU))
+		st->fn_cnt++;
 }
 
 static void

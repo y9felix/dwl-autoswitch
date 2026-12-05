@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+
 #include <linux/input-event-codes.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,50 +9,13 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <wayland-server-core.h>
+#include <xkbcommon/xkbcommon.h>
 
-static int fail_realloc;
-
-static void *
-test_realloc(void *ptr, size_t size)
-{
-	if (fail_realloc)
-		return NULL;
-	return realloc(ptr, size);
-}
-
-#define realloc test_realloc
+#include "alloc_stub.h"
 #include "autoswitch.h"
-#undef realloc
-
-struct wl_list {
-	struct wl_list *prev;
-	struct wl_list *next;
-};
-
-struct wl_listener {
-	struct wl_list link;
-	void (*notify)(struct wl_listener *listener, void *data);
-};
-
-struct wl_signal {
-	struct wl_list listener_list;
-};
-
-typedef uint32_t xkb_mod_index_t;
-
-enum {
-	XKB_STATE_LAYOUT_EFFECTIVE = 1,
-	WL_KEYBOARD_KEY_STATE_RELEASED = 0,
-	WL_KEYBOARD_KEY_STATE_PRESSED = 1,
-	WLR_MODIFIER_SHIFT = 1U << 0,
-	WLR_MODIFIER_CTRL = 1U << 2,
-	WLR_MODIFIER_ALT = 1U << 3,
-	WLR_MODIFIER_LOGO = 1U << 6
-};
-
-#define XKB_MOD_INVALID 0xffffffffU
-#define XKB_MOD_NAME_SHIFT "Shift"
-#define XKB_MOD_NAME_CAPS "Lock"
+#include "autoswitch_stubs.h"
+#include "dwl_autoswitch.h"
 
 struct xkb_state {
 	uint32_t group;
@@ -61,73 +25,24 @@ struct xkb_keymap {
 	int dummy;
 };
 
-struct wlr_keyboard_modifiers {
-	uint32_t depressed;
-	uint32_t latched;
-	uint32_t locked;
-	uint32_t group;
-};
+struct wlr_seat *seat;
+KeyboardGroup *kb_group;
+int locked;
 
-struct wlr_keyboard_repeat_info {
-	int32_t rate;
-	int32_t delay;
-};
-
-struct wlr_input_device_events {
-	struct wl_signal destroy;
-};
-
-struct wlr_input_device {
-	struct wlr_input_device_events events;
-};
-
-struct wlr_keyboard {
-	struct wlr_input_device base;
-	struct xkb_keymap *keymap;
-	struct xkb_state *xkb_state;
-	struct wlr_keyboard_modifiers modifiers;
-	struct wlr_keyboard_repeat_info repeat_info;
-};
-
-struct wlr_keyboard_group {
-	struct wlr_keyboard keyboard;
-};
-
-struct wlr_keyboard_key_event {
-	uint32_t time_msec;
-	uint32_t keycode;
-	uint32_t state;
-};
-
-struct wlr_seat {
-	int dummy;
-};
-
-typedef struct {
-	struct wlr_keyboard_group *wlr_group;
-	uint32_t mods;
-} KeyboardGroup;
-
-typedef union {
-	int i;
-} Arg;
-
-static struct wlr_seat *seat;
-static KeyboardGroup *kb_group;
-static int locked;
 static int replay_key_events;
 static uint32_t seat_depressed;
 static uint32_t seat_latched;
 static int replay_bad_mods;
+static int fails;
 
-static void
+void
 wl_list_init(struct wl_list *list)
 {
 	list->prev = list;
 	list->next = list;
 }
 
-static void
+void
 wl_list_insert(struct wl_list *list, struct wl_list *elm)
 {
 	elm->prev = list;
@@ -136,7 +51,7 @@ wl_list_insert(struct wl_list *list, struct wl_list *elm)
 	elm->next->prev = elm;
 }
 
-static void
+void
 wl_list_remove(struct wl_list *elm)
 {
 	elm->prev->next = elm->next;
@@ -145,14 +60,8 @@ wl_list_remove(struct wl_list *elm)
 	elm->prev = NULL;
 }
 
-static void
-wl_signal_add(struct wl_signal *signal, struct wl_listener *listener)
-{
-	wl_list_insert(signal->listener_list.prev, &listener->link);
-}
-
-static void
-xkb_state_update_mask(struct xkb_state *state, uint32_t dep, uint32_t lat, uint32_t lck, uint32_t dg, uint32_t lg, uint32_t grp)
+enum xkb_state_component
+xkb_state_update_mask(struct xkb_state *state, xkb_mod_mask_t dep, xkb_mod_mask_t lat, xkb_mod_mask_t lck, xkb_layout_index_t dg, xkb_layout_index_t lg, xkb_layout_index_t grp)
 {
 	(void)dep;
 	(void)lat;
@@ -160,9 +69,10 @@ xkb_state_update_mask(struct xkb_state *state, uint32_t dep, uint32_t lat, uint3
 	(void)dg;
 	(void)lg;
 	state->group = grp;
+	return 0;
 }
 
-static xkb_mod_index_t
+xkb_mod_index_t
 xkb_keymap_mod_get_index(struct xkb_keymap *keymap, const char *name)
 {
 	(void)keymap;
@@ -173,21 +83,21 @@ xkb_keymap_mod_get_index(struct xkb_keymap *keymap, const char *name)
 	return XKB_MOD_INVALID;
 }
 
-static uint32_t
-xkb_state_serialize_layout(struct xkb_state *state, int type)
+xkb_layout_index_t
+xkb_state_serialize_layout(struct xkb_state *state, enum xkb_state_component type)
 {
 	(void)type;
 	return state->group;
 }
 
-static void
+void
 wlr_seat_set_keyboard(struct wlr_seat *s, struct wlr_keyboard *kb)
 {
 	(void)s;
 	(void)kb;
 }
 
-static void
+void
 wlr_seat_keyboard_notify_modifiers(struct wlr_seat *s, struct wlr_keyboard_modifiers *mods)
 {
 	(void)s;
@@ -195,7 +105,7 @@ wlr_seat_keyboard_notify_modifiers(struct wlr_seat *s, struct wlr_keyboard_modif
 	seat_latched = mods->latched;
 }
 
-static void
+void
 wlr_seat_keyboard_notify_key(struct wlr_seat *s, uint32_t time_msec, uint32_t key, uint32_t state)
 {
 	(void)s;
@@ -206,15 +116,6 @@ wlr_seat_keyboard_notify_key(struct wlr_seat *s, uint32_t time_msec, uint32_t ke
 		replay_bad_mods++;
 	replay_key_events++;
 }
-
-#define wl_container_of(ptr, sample, member) ((struct as_kb_entry *)((char *)(ptr) - offsetof(struct as_kb_entry, member)))
-#define wl_list_for_each(pos, head, member) for ((pos) = wl_container_of((head)->next, (pos), member); &(pos)->member != (head); (pos) = wl_container_of((pos)->member.next, (pos), member))
-
-static void revertautoswitch(const Arg *arg);
-
-#include "dwl_autoswitch.h"
-
-static int fails;
 
 static void
 expect_int(const char *label, int got, int want)
@@ -268,12 +169,12 @@ test_excl_oom_initial(void)
 	struct autoswitch_state st;
 
 	memset(&st, 0, sizeof(st));
-	fail_realloc = 1;
+	set_fail_realloc(1);
 	expect_int("oom initial add", autoswitch_excl_add(&st, 0x12345678U), 0);
 	expect_size("oom initial len", st.excl_len, 0);
 	expect_size("oom initial cap", st.excl_cap, 0);
 	expect_int("oom initial has", autoswitch_excl_has(&st, 0x12345678U), 0);
-	fail_realloc = 0;
+	set_fail_realloc(0);
 	expect_int("recover initial add", autoswitch_excl_add(&st, 0x12345678U), 1);
 	expect_size("recover initial len", st.excl_len, 1);
 	expect_int("recover initial has", autoswitch_excl_has(&st, 0x12345678U), 1);
@@ -287,17 +188,17 @@ test_excl_oom_growth(void)
 	uint32_t i;
 
 	memset(&st, 0, sizeof(st));
-	fail_realloc = 0;
+	set_fail_realloc(0);
 	for (i = 1; i <= 64; i++)
 		expect_int("fill 64", autoswitch_excl_add(&st, i * 2654435761U), 1);
 	expect_size("cap at 64", st.excl_cap, 64);
-	fail_realloc = 1;
+	set_fail_realloc(1);
 	expect_int("dup returns unchanged", autoswitch_excl_add(&st, 1U * 2654435761U), 0);
 	expect_int("65th fails oom", autoswitch_excl_add(&st, 65U * 2654435761U), 0);
 	expect_size("len stays 64", st.excl_len, 64);
 	for (i = 1; i <= 64; i++)
 		expect_int("preserved after oom", autoswitch_excl_has(&st, i * 2654435761U), 1);
-	fail_realloc = 0;
+	set_fail_realloc(0);
 	expect_int("65th recovers", autoswitch_excl_add(&st, 65U * 2654435761U), 1);
 	expect_size("cap grows to 128", st.excl_cap, 128);
 	autoswitch_free(&st);
@@ -387,18 +288,79 @@ send_key(KeyboardGroup *grp, uint32_t kc, uint32_t msec)
 }
 
 static void
-test_dwl_hooks(const char *base)
+test_dwl_hooks_revert(KeyboardGroup *grp, struct wlr_keyboard_group *wgroup, struct xkb_state *xstate)
 {
 	static const uint32_t privet[] = { KEY_G, KEY_H, KEY_B, KEY_D, KEY_T, KEY_N, KEY_SPACE };
+	Arg arg = { 0 };
+	size_t i;
+
+	for (i = 0; i < sizeof(privet) / sizeof(privet[0]); i++)
+		send_key(grp, privet[i], (uint32_t)(10 + i * 10));
+	expect_int("hook flipped to ru", (int)xstate->group, AS_LAYOUT_RU);
+	expect_int("hook replayed keys", replay_key_events > 0, 1);
+
+	wgroup->keyboard.modifiers.depressed = WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT;
+	wgroup->keyboard.modifiers.latched = WLR_MODIFIER_LOGO;
+	seat_depressed = wgroup->keyboard.modifiers.depressed;
+	seat_latched = wgroup->keyboard.modifiers.latched;
+	replay_bad_mods = 0;
+	revertautoswitch(&arg);
+	expect_int("revert restored us", (int)xstate->group, AS_LAYOUT_US);
+	expect_size("revert saved excl", autoswitch.excl_len, 1);
+	expect_int("replay cleared non-shift mods", replay_bad_mods, 0);
+	expect_int("replay restored depressed mods", (int)seat_depressed, (int)(WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT));
+	expect_int("replay restored latched mods", (int)seat_latched, (int)WLR_MODIFIER_LOGO);
+	wgroup->keyboard.modifiers.depressed = 0;
+	wgroup->keyboard.modifiers.latched = 0;
+}
+
+static void
+test_dwl_hooks_bs_and_nulls(KeyboardGroup *grp, struct wlr_keyboard_group *wgroup, struct xkb_keymap *keymap, struct xkb_state *xstate)
+{
+	struct wlr_keyboard_key_event ev;
+	Arg arg = { 0 };
+
+	autoswitch_reset_all();
+	send_key(grp, KEY_G, 0);
+	send_key(grp, KEY_H, 0);
+	ev.time_msec = 0;
+	ev.keycode = KEY_BACKSPACE;
+	ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+	autoswitch_handle_key(grp, &ev);
+	ev.time_msec = 300;
+	ev.keycode = KEY_B;
+	ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+	autoswitch_handle_key(grp, &ev);
+	expect_size("bs repeat rollover reset buffer", autoswitch.len, 1);
+	ev.time_msec = 310;
+	ev.keycode = KEY_BACKSPACE;
+	ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
+	autoswitch_handle_key(grp, &ev);
+	expect_size("bs release after reset keeps new key", autoswitch.len, 1);
+
+	wgroup->keyboard.keymap = NULL;
+	send_key(grp, KEY_A, 400);
+	revertautoswitch(&arg);
+	wgroup->keyboard.keymap = keymap;
+	wgroup->keyboard.xkb_state = NULL;
+	send_key(grp, KEY_A, 420);
+	revertautoswitch(&arg);
+	wgroup->keyboard.xkb_state = xstate;
+	locked = 1;
+	revertautoswitch(&arg);
+	locked = 0;
+}
+
+static void
+test_dwl_hooks(const char *base)
+{
 	struct wlr_seat dummy_seat = { 0 };
 	struct xkb_keymap keymap = { 0 };
 	struct xkb_state xstate = { 0 };
 	struct wlr_keyboard_group wgroup = { 0 };
 	KeyboardGroup grp = { 0 };
-	Arg arg = { 0 };
 	struct wl_listener *destroy_l;
 	char bin_path[384];
-	size_t i;
 
 	wl_list_init(&wgroup.keyboard.base.events.destroy.listener_list);
 	wgroup.keyboard.keymap = &keymap;
@@ -415,60 +377,8 @@ test_dwl_hooks(const char *base)
 	autoswitch_reset_all();
 	autoswitch_add_kb(&wgroup.keyboard);
 
-	for (i = 0; i < sizeof(privet) / sizeof(privet[0]); i++)
-		send_key(&grp, privet[i], (uint32_t)(10 + i * 10));
-	expect_int("hook flipped to ru", (int)xstate.group, AS_LAYOUT_RU);
-	expect_int("hook replayed keys", replay_key_events > 0, 1);
-
-	wgroup.keyboard.modifiers.depressed = WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT;
-	wgroup.keyboard.modifiers.latched = WLR_MODIFIER_LOGO;
-	seat_depressed = wgroup.keyboard.modifiers.depressed;
-	seat_latched = wgroup.keyboard.modifiers.latched;
-	replay_bad_mods = 0;
-	revertautoswitch(&arg);
-	expect_int("revert restored us", (int)xstate.group, AS_LAYOUT_US);
-	expect_size("revert saved excl", autoswitch.excl_len, 1);
-	expect_int("replay cleared non-shift mods", replay_bad_mods, 0);
-	expect_int("replay restored depressed mods", (int)seat_depressed, (int)(WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT));
-	expect_int("replay restored latched mods", (int)seat_latched, (int)WLR_MODIFIER_LOGO);
-	wgroup.keyboard.modifiers.depressed = 0;
-	wgroup.keyboard.modifiers.latched = 0;
-
-	/* BackSpace held past repeat delay at time 0 with rollover to next key */
-	autoswitch_reset_all();
-	send_key(&grp, KEY_G, 0);
-	send_key(&grp, KEY_H, 0);
-	{
-		struct wlr_keyboard_key_event ev;
-
-		ev.time_msec = 0;
-		ev.keycode = KEY_BACKSPACE;
-		ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
-		autoswitch_handle_key(&grp, &ev);
-		ev.time_msec = 300;
-		ev.keycode = KEY_B;
-		ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
-		autoswitch_handle_key(&grp, &ev);
-		expect_size("bs repeat rollover reset buffer", autoswitch.len, 1);
-		ev.time_msec = 310;
-		ev.keycode = KEY_BACKSPACE;
-		ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
-		autoswitch_handle_key(&grp, &ev);
-		expect_size("bs release after reset keeps new key", autoswitch.len, 1);
-	}
-
-	/* Null keymap, null xkb_state, and locked guards */
-	wgroup.keyboard.keymap = NULL;
-	send_key(&grp, KEY_A, 400);
-	revertautoswitch(&arg);
-	wgroup.keyboard.keymap = &keymap;
-	wgroup.keyboard.xkb_state = NULL;
-	send_key(&grp, KEY_A, 420);
-	revertautoswitch(&arg);
-	wgroup.keyboard.xkb_state = &xstate;
-	locked = 1;
-	revertautoswitch(&arg);
-	locked = 0;
+	test_dwl_hooks_revert(&grp, &wgroup, &xstate);
+	test_dwl_hooks_bs_and_nulls(&grp, &wgroup, &keymap, &xstate);
 
 	destroy_l = (struct wl_listener *)wgroup.keyboard.base.events.destroy.listener_list.next;
 	destroy_l->notify(destroy_l, NULL);

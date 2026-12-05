@@ -9,6 +9,9 @@
 #include "autoswitch.h"
 #include "words_common.h"
 
+static char en[1000][64];
+static char ru[1000][64];
+
 static int
 load_words(const char *path, char words[1000][64])
 {
@@ -55,14 +58,14 @@ run_single(const char *label, char words[1000][64], int n, int is_ru, uint32_t l
 		if (len >= 3)
 			total_ge3++;
 		got = autoswitch_should_flip(keys, len, layout);
-		if (got != expected) {
-			fails++;
-			if (len >= 3)
-				fails_ge3++;
-			if (shown < 10) {
-				printf("  fail: %s (len=%zu)\n", words[i], len);
-				shown++;
-			}
+		if (got == expected)
+			continue;
+		fails++;
+		if (len >= 3)
+			fails_ge3++;
+		if (shown < 10) {
+			printf("  fail: %s (len=%zu)\n", words[i], len);
+			shown++;
 		}
 	}
 	printf("Total: %d/%d failed (%.1f%%); len>=3: %d/%d failed (%.1f%%)\n\n", fails, total, total ? 100.0 * fails / total : 0.0, fails_ge3, total_ge3, total_ge3 ? 100.0 * fails_ge3 / total_ge3 : 0.0);
@@ -94,19 +97,16 @@ run_pairs(const char *label, char words[1000][64], int n, int is_ru, uint32_t la
 			continue;
 		total++;
 		got = autoswitch_should_flip(keys, l1 + 1 + l2, layout);
-		if (got != expected) {
-			fails++;
-			if (shown < 10) {
-				printf("  fail: %s %s\n", words[i], words[i + 1]);
-				shown++;
-			}
+		if (got == expected)
+			continue;
+		fails++;
+		if (shown < 10) {
+			printf("  fail: %s %s\n", words[i], words[i + 1]);
+			shown++;
 		}
 	}
 	printf("Total: %d/%d failed (%.1f%%)\n\n", fails, total, total ? 100.0 * fails / total : 0.0);
 }
-
-static char en[1000][64];
-static char ru[1000][64];
 
 int
 main(int argc, char **argv)
