@@ -1,5 +1,6 @@
 .POSIX:
 
+VERSION  = 0.2.2
 CC       = cc
 CFLAGS   = -std=c99 -Wpedantic -Wall -Wextra -Wdeclaration-after-statement -Wshadow -Werror=strict-prototypes -O2 -I.
 SANFLAGS ?= -fsanitize=address,undefined
