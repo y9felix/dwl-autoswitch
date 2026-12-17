@@ -361,6 +361,48 @@ test_bs_repeat_and_guards(struct wlr_seat *seat, struct wlr_keyboard *kb, struct
 }
 
 static void
+test_char_repeat_guard(struct wlr_seat *seat, struct wlr_keyboard *kb, struct xkb_state *xstate)
+{
+	static const uint32_t prefix[] = { KEY_G, KEY_H, KEY_B, KEY_D };
+	struct wlr_keyboard_key_event ev;
+
+	dwl_autoswitch_reset();
+	xstate->group = AS_LAYOUT_US;
+	send_seq(seat, kb, prefix, sizeof(prefix) / sizeof(prefix[0]), 0);
+	ev.time_msec = 50;
+	ev.keycode = KEY_T;
+	ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	ev.time_msec = 350;
+	ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	send_key(seat, kb, 0, KEY_N, 360);
+	send_key(seat, kb, 0, KEY_SPACE, 370);
+	expect_int("held char release resets buffer", (int)xstate->group, AS_LAYOUT_US);
+
+	dwl_autoswitch_reset();
+	xstate->group = AS_LAYOUT_US;
+	send_seq(seat, kb, prefix, sizeof(prefix) / sizeof(prefix[0]), 0);
+	ev.time_msec = 50;
+	ev.keycode = KEY_T;
+	ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	ev.time_msec = 350;
+	ev.keycode = KEY_N;
+	ev.state = WL_KEYBOARD_KEY_STATE_PRESSED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	ev.time_msec = 360;
+	ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	ev.time_msec = 370;
+	ev.keycode = KEY_T;
+	ev.state = WL_KEYBOARD_KEY_STATE_RELEASED;
+	dwl_autoswitch_handle_key(seat, kb, 0, &ev);
+	send_key(seat, kb, 0, KEY_SPACE, 380);
+	expect_int("held char rollover resets buffer", (int)xstate->group, AS_LAYOUT_US);
+}
+
+static void
 test_dwl_hooks(const char *base)
 {
 	static const uint32_t privet[] = { KEY_G, KEY_H, KEY_B, KEY_D, KEY_T, KEY_N, KEY_SPACE };
@@ -398,6 +440,7 @@ test_dwl_hooks(const char *base)
 	expect_int("revert saved excl", (int)xstate.group, AS_LAYOUT_US);
 
 	test_bs_repeat_and_guards(&dummy_seat, &kb, &keymap, &xstate);
+	test_char_repeat_guard(&dummy_seat, &kb, &xstate);
 
 	dwl_autoswitch_free();
 	snprintf(bin_path, sizeof(bin_path), "%s/dwl-autoswitch/exclusions.bin", base);

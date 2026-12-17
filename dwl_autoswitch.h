@@ -6,9 +6,10 @@ struct kb_entry {
 
 static struct autoswitch_state as_state;
 static struct wl_list as_kbs = { &as_kbs, &as_kbs };
-static uint32_t as_bs_msec;
+static uint32_t as_held_msec;
+static uint32_t as_held_key;
 static uint32_t as_swallow_release;
-static uint8_t as_bs_down;
+static uint8_t as_held_down;
 static uint8_t as_replaying;
 
 static int
@@ -171,9 +172,9 @@ replay(struct wlr_seat *target_seat, struct wlr_keyboard *kb, uint32_t time_msec
 }
 
 static int
-bs_repeated(const struct wlr_keyboard *kb, uint32_t time_msec)
+key_repeated(const struct wlr_keyboard *kb, uint32_t time_msec)
 {
-	return as_bs_down && kb->repeat_info.delay > 0 && (time_msec - as_bs_msec) >= (uint32_t)kb->repeat_info.delay;
+	return as_held_down && kb->repeat_info.delay > 0 && (time_msec - as_held_msec) >= (uint32_t)kb->repeat_info.delay;
 }
 
 static int
@@ -241,8 +242,9 @@ static void
 dwl_autoswitch_reset(void)
 {
 	as_swallow_release = 0;
-	as_bs_down = 0;
-	as_bs_msec = 0;
+	as_held_down = 0;
+	as_held_key = 0;
+	as_held_msec = 0;
 	autoswitch_reset(&as_state);
 	autoswitch_clear_revert(&as_state);
 }
@@ -277,11 +279,13 @@ dwl_autoswitch_handle_key(struct wlr_seat *target_seat, struct wlr_keyboard *kb,
 		dwl_autoswitch_reset();
 		return 0;
 	}
-	if (event->keycode == KEY_BACKSPACE && event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-		if (bs_repeated(kb, event->time_msec))
-			dwl_autoswitch_reset();
-		else
-			as_bs_down = 0;
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		if (as_held_down && event->keycode == as_held_key) {
+			if (key_repeated(kb, event->time_msec))
+				dwl_autoswitch_reset();
+			else
+				as_held_down = 0;
+		}
 		return 0;
 	}
 	if (event->state != WL_KEYBOARD_KEY_STATE_PRESSED)
@@ -290,27 +294,40 @@ dwl_autoswitch_handle_key(struct wlr_seat *target_seat, struct wlr_keyboard *kb,
 		dwl_autoswitch_reset();
 		return 0;
 	}
+	if (event->keycode == KEY_LEFTSHIFT || event->keycode == KEY_RIGHTSHIFT || event->keycode == KEY_CAPSLOCK)
+		return 0;
+	if (key_repeated(kb, event->time_msec))
+		dwl_autoswitch_reset();
 	if (event->keycode == KEY_BACKSPACE) {
-		as_bs_down = 1;
-		as_bs_msec = event->time_msec;
+		as_held_down = 1;
+		as_held_key = event->keycode;
+		as_held_msec = event->time_msec;
 		autoswitch_pop_backspace(&as_state);
 		return 0;
 	}
-	if (bs_repeated(kb, event->time_msec))
-		dwl_autoswitch_reset();
-	if (event->keycode == KEY_LEFTSHIFT || event->keycode == KEY_RIGHTSHIFT || event->keycode == KEY_CAPSLOCK)
-		return 0;
 	eff_layout = xkb_state_serialize_layout(kb->xkb_state, XKB_STATE_LAYOUT_EFFECTIVE);
 	if (eff_layout > AS_LAYOUT_RU) {
 		dwl_autoswitch_reset();
 		return 0;
 	}
-	if (event->keycode == KEY_SPACE || event->keycode == KEY_ENTER)
-		return handle_boundary(target_seat, kb, mods, event, eff_layout);
-	if (autoswitch_tracks_key(event->keycode))
+	if (event->keycode == KEY_SPACE || event->keycode == KEY_ENTER) {
+		if (handle_boundary(target_seat, kb, mods, event, eff_layout)) {
+			as_held_down = 0;
+			return 1;
+		}
+		as_held_down = 1;
+		as_held_key = event->keycode;
+		as_held_msec = event->time_msec;
+		return 0;
+	}
+	if (autoswitch_tracks_key(event->keycode)) {
+		as_held_down = 1;
+		as_held_key = event->keycode;
+		as_held_msec = event->time_msec;
 		handle_char(kb, mods, event->keycode, eff_layout);
-	else
+	} else {
 		dwl_autoswitch_reset();
+	}
 	return 0;
 }
 
