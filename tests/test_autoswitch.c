@@ -851,6 +851,30 @@ test_excl_two_word_bypass(void)
 }
 
 static void
+test_excl_pair_blocks_reflip(void)
+{
+	struct sim_screen s;
+
+	sim_init(&s, AS_LAYOUT_US);
+	sim_type_keys(&s, "pdf he ");
+	if (strcmp(s.buf, "зва ру ") || s.layout != AS_LAYOUT_RU) {
+		fprintf(stderr, "FAIL: 'pdf he' pair excl setup got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_f11(&s);
+	if (strcmp(s.buf, "pdf he ") || s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: 'pdf he' pair excl revert got '%s'\n", s.buf);
+		exit(1);
+	}
+	sim_type_keys(&s, "pdf he ");
+	if (strcmp(s.buf, "pdf he pdf he ") || s.layout != AS_LAYOUT_US) {
+		fprintf(stderr, "FAIL: excluded 2-word pair 'pdf he' re-flipped: '%s'\n", s.buf);
+		exit(1);
+	}
+	autoswitch_free(&s.as);
+}
+
+static void
 test_runtime_safety(void)
 {
 	struct sim_screen s;
@@ -897,6 +921,7 @@ main(void)
 	test_rw_f11_midword_and_expiry();
 	test_punctuation_and_excl();
 	test_excl_two_word_bypass();
+	test_excl_pair_blocks_reflip();
 	test_runtime_safety();
 	return 0;
 }
